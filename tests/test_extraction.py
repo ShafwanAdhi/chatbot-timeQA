@@ -11,7 +11,7 @@ def test_grounding_restores_exact_text_and_rejects_invented_evidence():
     text = "Carl Eric Almgren\n served as Chief of the Defence Staff from 1961 to 1967."
     passage = Passage("p1", "d", "context", 0, text, "hash", "idx", None)
     raw = {
-        "source_id": "p1", "subject": "Carl Eric Almgren", "relation": "position_held",
+        "source_id": "1", "subject": "Carl Eric Almgren", "relation": "position_held",
         "object": "Chief of the Defence Staff", "kind": "INTERVAL",
         "start": "1961", "end": "1967", "polarity": "AFFIRMED", "quote": " ".join(text.split()),
     }
@@ -38,7 +38,7 @@ def test_exact_names_and_dates_cannot_turn_visits_or_denials_into_employment():
         "subject": "Alice", "object": "Acme", "relation": "employer",
         "kind": "POINT", "start": "2001", "end": None, "polarity": "AFFIRMED",
     }
-    outputs = {"facts": [raw | {"source_id": p.passage_id, "quote": p.text} for p in passages]}
+    outputs = {"facts": [raw | {"source_id": str(i), "quote": p.text} for i, p in enumerate(passages, 1)]}
     with httpx.Client(transport=httpx.MockTransport(lambda _: completion(outputs))) as client:
         result = extract_facts(Groq("key", client), passages, "employer")
     assert [item.fact.quote for item in result] == [texts[2]]
@@ -51,7 +51,7 @@ def test_exact_names_and_dates_cannot_turn_visits_or_denials_into_employment():
 def test_ambiguous_boundary_does_not_prove_an_inclusive_interval(text):
     passage = Passage("p", "d", "c", 0, text, "hash", "idx", None)
     raw = {
-        "source_id": "p", "subject": "Alice", "object": "Acme", "relation": "employer",
+        "source_id": "1", "subject": "Alice", "object": "Acme", "relation": "employer",
         "kind": "INTERVAL", "start": "2001", "end": "2005", "polarity": "AFFIRMED",
         "quote": text,
     }
@@ -63,7 +63,7 @@ def test_held_the_position_of_grounds_a_named_role():
     text = "Firuz Bey held the position of Sanjak-bey of the Sanjak of Scutari from 1496 to 1502"
     passage = Passage("p", "d", "c", 0, text, "hash", "idx", None)
     raw = {
-        "source_id": "p", "subject": "Firuz Bey", "object": "Sanjak-bey of the Sanjak of Scutari",
+        "source_id": "1", "subject": "Firuz Bey", "object": "Sanjak-bey of the Sanjak of Scutari",
         "relation": "position_held", "kind": "INTERVAL", "start": "1496", "end": "1502",
         "polarity": "AFFIRMED", "quote": text,
     }
@@ -84,7 +84,7 @@ def test_explicit_relation_with_article_subject_surname(relation, title, quote, 
     text = f"{title} was born in Europe.\n{quote}"
     passage = Passage("p", f"wiki:{page}", "c", 0, text, "hash", "idx", None)
     raw = {
-        "source_id": "p", "subject": title, "object": obj, "relation": relation,
+        "source_id": "1", "subject": title, "object": obj, "relation": relation,
         "kind": "INTERVAL", "start": "1930", "end": "1933", "polarity": "AFFIRMED", "quote": quote,
     }
     with httpx.Client(transport=httpx.MockTransport(lambda _: completion({"facts": [raw]}))) as client:
@@ -96,7 +96,7 @@ def test_review_preserves_quote_and_cannot_reinstate_missing_dates():
     quote = "Alice joined the faculty of Acme in 2001."
     passage = Passage("p", "d", "c", 0, quote, "hash", "idx", None)
     raw = {
-        "source_id": "p", "subject": "Alice", "object": "Acme", "relation": "employer",
+        "source_id": "1", "subject": "Alice", "object": "Acme", "relation": "employer",
         "kind": "POINT", "start": "2001", "end": None, "polarity": "AFFIRMED", "quote": quote,
     }
     replies = iter([completion({"facts": [raw, raw | {"start": "2002"}]}),
@@ -113,7 +113,7 @@ def test_quote_restores_punctuation_spacing_without_accepting_changed_words():
     text = "Alice served as MP ( North ) from 2001 - 2005 ."
     passage = Passage("p", "d", "c", 0, text, "hash", "idx", None)
     raw = {
-        "source_id": "p", "subject": "Alice", "object": "MP (North)", "relation": "position_held",
+        "source_id": "1", "subject": "Alice", "object": "MP (North)", "relation": "position_held",
         "kind": "INTERVAL", "start": "2001", "end": "2005", "polarity": "AFFIRMED",
         "quote": "Alice served as MP (North) from 2001-2005.",
     }
@@ -121,3 +121,15 @@ def test_quote_restores_punctuation_spacing_without_accepting_changed_words():
     with httpx.Client(transport=httpx.MockTransport(lambda _: completion(outputs))) as client:
         hit, = extract_facts(Groq("key", client), [passage], "position_held")
         assert hit.fact.quote == text
+
+
+def test_wire_source_id_maps_back_to_corpus_passage():
+    text = "Alice worked for Acme in 2001."
+    passage = Passage("a" * 64, "d", "c", 0, text, "hash", "idx", None)
+    raw = {
+        "source_id": "1", "subject": "Alice", "object": "Acme", "relation": "employer",
+        "kind": "POINT", "start": "2001", "end": None, "polarity": "AFFIRMED", "quote": text,
+    }
+    with httpx.Client(transport=httpx.MockTransport(lambda _: completion({"facts": [raw]}))) as client:
+        hit, = extract_facts(Groq("key", client), [passage], "employer")
+    assert hit.fact.source_id == passage.passage_id

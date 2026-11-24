@@ -158,12 +158,12 @@ def extract_facts(
     groq: Groq, passages: list[Passage], relation: str, *,
     subject: str | None = None, window: dict | None = None, review: list[GroundedFact] | None = None,
 ) -> list[GroundedFact]:
-    sources = {p.passage_id: p for p in passages}
+    sources = {str(i): passage for i, passage in enumerate(passages, 1)}
     batch = groq.structured(FactBatch, EXTRACTION_PROMPT, {
         "relation": relation_key(relation),
         "subject": subject,
         "requested_window": window,
-        "passages": [{"source_id": p.passage_id, "text": p.text} for p in passages],
+        "passages": [{"source_id": key, "text": passage.text} for key, passage in sources.items()],
     })
     result = []
     for candidate in batch.facts:
@@ -177,7 +177,7 @@ def extract_facts(
         quote = _restore_quote(source.text, fact.quote)
         if not quote or relation_key(fact.relation) != relation_key(relation):
             continue
-        entry = GroundedFact(fact.model_copy(update={"quote": quote}), source)
+        entry = GroundedFact(fact.model_copy(update={"quote": quote, "source_id": source.passage_id}), source)
         if _grounds_fact(fact, quote, source):
             result.append(entry)
         elif review is not None and fact.kind != "UNKNOWN" and contains_phrase(quote, fact.object):
