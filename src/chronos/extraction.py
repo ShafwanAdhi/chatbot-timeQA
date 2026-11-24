@@ -16,7 +16,7 @@ RELATIONS = {
     "team_played_for": "played_for", "married_to": "spouse",
 }
 RELATION_CUES = {
-    "position_held": r"held|served as|worked as|became|was elected as|was appointed as|was",
+    "position_held": r"held the position of|held|served as|worked as|became|was elected as|was appointed as|was",
     "employer": r"worked for|works for|employed by",
     "played_for": r"played for|plays for",
     "spouse": r"married|was married to",

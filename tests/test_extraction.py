@@ -56,3 +56,16 @@ def test_ambiguous_boundary_does_not_prove_an_inclusive_interval(text):
     }
     with httpx.Client(transport=httpx.MockTransport(lambda _: completion({"facts": [raw]}))) as client:
         assert extract_facts(Groq("key", client), [passage], "employer") == []
+
+
+def test_held_the_position_of_grounds_a_named_role():
+    text = "Firuz Bey held the position of Sanjak-bey of the Sanjak of Scutari from 1496 to 1502"
+    passage = Passage("p", "d", "c", 0, text, "hash", "idx", None)
+    raw = {
+        "source_id": "p", "subject": "Firuz Bey", "object": "Sanjak-bey of the Sanjak of Scutari",
+        "relation": "position_held", "kind": "INTERVAL", "start": "1496", "end": "1502",
+        "polarity": "AFFIRMED", "quote": text,
+    }
+    with httpx.Client(transport=httpx.MockTransport(lambda _: completion({"facts": [raw]}))) as client:
+        hit, = extract_facts(Groq("key", client), [passage], "position_held")
+    assert hit.fact.quote == text
