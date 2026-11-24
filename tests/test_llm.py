@@ -60,3 +60,15 @@ def test_parser_rejects_invented_subject():
     with httpx.Client(transport=httpx.MockTransport(lambda _: completion(data))) as client:
         with pytest.raises(ProviderError, match="GROQ_INVALID_OUTPUT"):
             parse_query(Groq("key", client), "Who employed Alice in 2001?")
+
+
+def test_groq_schema_error_uses_the_single_validation_retry():
+    replies = iter([
+        httpx.Response(400, json={"error": {"code": "json_validate_failed"}}),
+        completion({
+            "subject": "Alice", "relation": "employer", "operator": "AT",
+            "start": "2001", "end": None, "anchors": [], "coverage": "ANY",
+        }),
+    ])
+    with httpx.Client(transport=httpx.MockTransport(lambda _: next(replies))) as client:
+        assert parse_query(Groq("key", client), "Who employed Alice in 2001?").subject == "Alice"

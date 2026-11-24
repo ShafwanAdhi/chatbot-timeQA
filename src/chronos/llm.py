@@ -33,13 +33,18 @@ class Groq:
             {"role": "system", "content": instruction},
             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
         ]
+        retry_message = {"role": "user", "content": (
+            "Previous response failed validation. Return a complete schema-valid response "
+            "using only supplied evidence."
+        )}
+        model_options = {"reasoning_effort": "low"} if self.model.startswith("openai/gpt-oss-") else {}
         for attempt in range(2):
             try:
                 response = self.client.post(
                     GROQ_URL,
                     headers={"Authorization": f"Bearer {self.api_key}"},
                     json={
-                        "model": self.model, "temperature": 0, "messages": messages,
+                        "model": self.model, "temperature": 0, "messages": messages, **model_options,
                         "response_format": {"type": "json_schema", "json_schema": {
                             "name": schema.__name__, "strict": True, "schema": schema.model_json_schema(),
                         }},
@@ -53,6 +58,14 @@ class Groq:
                 raise ProviderError("GROQ_RATE_LIMIT")
             if response.status_code in (401, 403):
                 raise ProviderError("GROQ_AUTH")
+            if response.status_code == 400:
+                try:
+                    validation_failed = response.json()["error"]["code"] == "json_validate_failed"
+                except (ValueError, KeyError, TypeError):
+                    validation_failed = False
+                if validation_failed:
+                    messages.append(retry_message)
+                    continue
             if response.is_error:
                 raise ProviderError("GROQ_UNAVAILABLE")
             try:
@@ -65,10 +78,7 @@ class Groq:
                 return result
             except (ValueError, KeyError, IndexError, TypeError):
                 if attempt == 0:
-                    messages.append({"role": "user", "content": (
-                        "Previous response failed the schema or source checks. "
-                        "Return a complete schema-valid response using only supplied evidence."
-                    )})
+                    messages.append(retry_message)
         raise ProviderError("GROQ_INVALID_OUTPUT")
 
 

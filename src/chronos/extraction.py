@@ -77,7 +77,8 @@ Return dates as YYYY, YYYY-MM or YYYY-MM-DD preserving source precision.
 Use NEGATED only when the source explicitly denies the same relation for that object and time.
 Copy one contiguous quote per fact that directly supports the named subject, object,
 relation and each reported date. Keep the subject and object as word forms in the quote.
-Use the supplied source_id and return no facts if the passages lack supporting evidence."""
+Use the supplied source_id. Extract at most two well-supported facts per passage.
+Return no facts if the passages lack supporting evidence."""
 
 
 def _restore_quote(text: str, quote: str) -> str | None:
