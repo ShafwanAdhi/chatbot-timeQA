@@ -16,6 +16,7 @@ def test_grounding_restores_exact_text_and_rejects_invented_evidence():
         "start": "1961", "end": "1967", "polarity": "AFFIRMED", "quote": " ".join(text.split()),
     }
     outputs = {"facts": [
+        raw | {"kind": "POINT"},
         raw, raw | {"source_id": "missing"}, raw | {"end": "1969"},
         raw | {"object": "Chief of the Army"}, raw | {"quote": "He became Chief in 1961."},
     ]}

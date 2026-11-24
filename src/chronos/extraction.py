@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import ValidationError, model_validator
 
 from chronos.llm import Groq
 from chronos.passages import Passage
@@ -32,7 +32,7 @@ def relation_key(text: str) -> str:
     return RELATIONS.get(key, key)
 
 
-class TemporalFact(Structured):
+class CandidateFact(Structured):
     source_id: str
     subject: str
     relation: str
@@ -43,6 +43,8 @@ class TemporalFact(Structured):
     polarity: Literal["AFFIRMED", "NEGATED"]
     quote: str
 
+
+class TemporalFact(CandidateFact):
     @model_validator(mode="after")
     def validate_time(self):
         earliest = date_bounds(self.start)[0] if self.start is not None else None
@@ -59,7 +61,7 @@ class TemporalFact(Structured):
 
 
 class FactBatch(Structured):
-    facts: list[TemporalFact]
+    facts: list[CandidateFact]
 
 
 @dataclass(frozen=True)
@@ -76,7 +78,8 @@ explicit boundary and uses null for missing boundaries. UNKNOWN uses two null bo
 Return dates as YYYY, YYYY-MM or YYYY-MM-DD preserving source precision.
 Use NEGATED only when the source explicitly denies the same relation for that object and time.
 Copy one contiguous quote per fact that directly supports the named subject, object,
-relation and each reported date. Keep the subject and object as word forms in the quote.
+relation and each reported date. Copy the entire object phrase verbatim. For a position,
+keep the job title and its qualifiers (e.g. "Director of the Institute", not "Institute").
 Use the supplied source_id. Extract at most two well-supported facts per passage.
 Return no facts if the passages lack supporting evidence."""
 
@@ -134,7 +137,11 @@ def extract_facts(groq: Groq, passages: list[Passage], relation: str) -> list[Gr
         "passages": [{"source_id": p.passage_id, "text": p.text} for p in passages],
     })
     result = []
-    for fact in batch.facts:
+    for candidate in batch.facts:
+        try:
+            fact = TemporalFact.model_validate(candidate.model_dump())
+        except ValidationError:
+            continue
         source = sources.get(fact.source_id)
         if source is None:
             continue
