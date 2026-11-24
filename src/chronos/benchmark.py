@@ -34,6 +34,10 @@ def normalize_answer(value: str) -> str:
     return " ".join(re.sub(r"\b(a|an|the)\b", " ", value.lower().translate(PUNCTUATION)).split())
 
 
+def quota_wait_seconds(header: str) -> int:
+    return int(header) if re.fullmatch(r"[0-9]{1,9}", header) else 35
+
+
 def score(prediction: str | None, targets: tuple[str, ...]) -> tuple[int, float]:
     if prediction is None or not targets:
         empty_match = int(prediction is None and not targets)
@@ -126,11 +130,10 @@ def run(args):
         if not response.is_success:
             usage["http_errors"] += 1
             if response.status_code == 429:
-                try:
-                    wait = float(response.headers.get("Retry-After", "35"))
-                except ValueError:
-                    wait = 35
-                request_after = max(request_after, monotonic() + min(max(wait, 0), 60))
+                wait = quota_wait_seconds(response.headers.get("Retry-After", "35"))
+                request_after = max(request_after, monotonic() + wait)
+                if wait > 60:
+                    raise ValueError(f"Groq quota resets in {wait}s. Resume this report with --resume.")
             return
         try:
             response.read()
