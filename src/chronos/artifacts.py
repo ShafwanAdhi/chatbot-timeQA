@@ -68,8 +68,20 @@ class RetrievalIndex:
         return Passage(*row) if row else None
 
 
-@contextmanager
-def open_index(directory: Path, *, expected_generation: str | None = None) -> Iterator[RetrievalIndex]:
+@dataclass(frozen=True)
+class LoadedIndex:
+    uri: str
+    dense: faiss.Index
+    row_to_passage_id: tuple[str, ...]
+    manifest: dict
+
+    @contextmanager
+    def connect(self) -> Iterator[RetrievalIndex]:
+        with closing(sqlite3.connect(self.uri, uri=True)) as connection:
+            yield RetrievalIndex(connection, self.dense, self.row_to_passage_id, self.manifest)
+
+
+def load_index(directory: Path, *, expected_generation: str | None = None) -> LoadedIndex:
     """Open a trusted local generation after validating its manifest and mapping."""
     manifest = json.loads((directory / "manifest.json").read_bytes())
     config = manifest["config"]
@@ -106,7 +118,13 @@ def open_index(directory: Path, *, expected_generation: str | None = None) -> It
             or dense.ntotal != len(ids)
         ):
             raise ValueError("FAISS dimension, metric, or row count mismatch")
-        yield RetrievalIndex(connection, dense, ids, manifest)
+    return LoadedIndex(uri, dense, ids, manifest)
+
+
+@contextmanager
+def open_index(directory: Path, *, expected_generation: str | None = None) -> Iterator[RetrievalIndex]:
+    with load_index(directory, expected_generation=expected_generation).connect() as index:
+        yield index
 
 
 def verify_index(directory: Path, *, expected_generation: str | None = None) -> dict:
