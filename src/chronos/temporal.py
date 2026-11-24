@@ -25,7 +25,8 @@ MONTHS.update(dict(januari=1, februari=2, maret=3, mei=5, juni=6, juli=7,
                    agustus=8, agu=8, okt=10, oktober=10, nopember=11, desember=12, des=12, sept=9))
 MONTH = "|".join(sorted(MONTHS, key=len, reverse=True))
 DATE_TEXT = re.compile(
-    rf"(?<!\w)(?:\d{{4}}(?:-\d{{2}}(?:-\d{{2}})?)|"
+    rf"(?<!\w)(?:(?P<range_start>[0-9]{{4}})\s*[\u2013\u2014]\s*(?P<range_end>[0-9]{{2}})|"
+    rf"\d{{4}}(?:-\d{{2}}(?:-\d{{2}})?)|"
     rf"(?:\d{{1,2}}\s+)?(?:{MONTH})\.?\s+(?:\d{{1,2}},?\s+)?\d{{4}}|\d{{4}})(?!\w)",
     re.IGNORECASE,
 )
@@ -47,6 +48,15 @@ def date_bounds(value: str) -> tuple[int, int]:
 
 def date_mentions(text: str):
     for match in DATE_TEXT.finditer(text):
+        if match["range_start"]:
+            first = int(match["range_start"])
+            last = first // 100 * 100 + int(match["range_end"])
+            if last < first:
+                last += 100
+            if 1 <= first <= last <= 9999:
+                yield match["range_start"], *match.span("range_start")
+                yield f"{last:04d}", *match.span("range_end")
+            continue
         literal = match.group().casefold()
         parts = re.findall(r"\w+", literal)
         month = next((MONTHS[word] for word in parts if word in MONTHS), None)

@@ -78,6 +78,8 @@ def test_held_the_position_of_grounds_a_named_role():
     ("played_for", "Dani Abalo", "Abalo played on loan for Sivasspor from 1930 to 1933.", "Sivasspor"),
     ("position_held", "Paul Ribeyre", "Ribeyre was appointed mayor of Vals-les-Bains from 1930 to 1933.",
      "mayor of Vals-les-Bains"),
+    ("position_held", "Paul Ribeyre", "Ribeyre was Minister of Health in 1930\u201333.",
+     "Minister of Health"),
 ])
 def test_explicit_relation_with_article_subject_surname(relation, title, quote, obj):
     page = title.replace(" ", "_")
