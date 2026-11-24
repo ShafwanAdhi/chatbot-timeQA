@@ -64,8 +64,8 @@ Traditional retrieval-based question answering retrieves semantically relevant p
 
 Implement **two explicit modes** and never silently mix their scores:
 
-- **Mode A — `closed_context` (recommended for early reproducible evaluation):** For each QA item, chunk and retrieve only from that item's supplied `context`. This isolates retrieval/reranking/reasoning from whole-corpus document discovery. No need to build a global FAISS index for this mode; a temporary per-context index or exact cosine ranking is adequate.
-- **Mode B — `corpus_rag` (recommended for the final interactive application):** Build one deduplicated corpus of allowed Wikipedia contexts with BM25 and FAISS. Retrieve globally. Specify in experiment logs whether the corpus contains unlabeled contexts from train, dev, and test. If test contexts are included as unlabeled documents, report the evaluation as **transductive / benchmark-corpus RAG**, not unseen-document generalization.
+- **Mode A — `closed_context` (primary paper benchmark):** For each QA item, chunk and retrieve only from that item's supplied `context`. This isolates retrieval/reranking/reasoning from whole-corpus document discovery. Exact cosine ranking is sufficient for the per-context dense retriever.
+- **Mode B — `corpus_rag` (required for the interactive demo):** Build one deduplicated corpus of allowed Wikipedia contexts with BM25 and FAISS. Users type a question, and CHRONOS searches this corpus without asking them to provide a source passage. Record the indexed splits. If an evaluation uses an index containing unlabeled test contexts, report it as **transductive / benchmark-corpus RAG**.
 
 **Never** put `targets` into passage text, index metadata, few-shot examples drawn from test data, or production inference inputs. Test answers are for scoring only. Validation examples may be used for model selection, not final test tuning. Avoid using the same question/answer pairs as prompt examples and held-out evaluation samples.
 
@@ -273,8 +273,8 @@ Retrieval ranking **does not prove** temporal correctness. That is evaluated dow
 
 | Mode | Candidate pool | Use |
 |---|---|---|
-| `closed_context` | Chunks from the current TimeQA row's supplied context | Controlled benchmark / initial testing |
-| `corpus_rag` | Deduplicated allowed global contexts | Interactive app / realistic retrieval |
+| `closed_context` | Chunks from the current TimeQA row's supplied context | Primary paper benchmark |
+| `corpus_rag` | Deduplicated allowed global contexts | Interactive demo with free-form questions |
 
 Both must use the same downstream parser/extractor/reasoner to permit diagnosis. **Never publish one mode's scores as the other mode's scores.**
 
@@ -760,21 +760,26 @@ logging:
 | `E2_llm_temporal` | Hybrid | LLM temporal extraction | LLM temporal judgment | Same answer policy |
 | **`E3_chronos`** | **Hybrid** | **LLM Query Parser + LLM Fact Extractor** | **Python constraints** | **Template or fixed generator** |
 
-**Fairness:** For direct attribution of temporal reasoning, compare `E2` and `E3` with the **same extracted facts** where feasible. Compare E1 vs E3 as an overall system study, and disclose the additional LLM cost. Use the same evaluation split, retrieval candidate budgets, generation model, and decoding settings. Do not claim a system is better without measured results.
+**Primary comparison — `E1` vs `E3`.** Run both on the same `closed_context` questions and the same ranked Top-K passages. Use a fixed retrieval budget for both. Report the end-to-end difference in accuracy, abstentions, latency, and LLM cost.
+
+**Secondary comparison — `E2` vs `E3`.** Reuse the validated parsed queries and extracted facts. Hold the answer composition and scoring rules fixed so the temporal decision is the variable under test. Pin model IDs, prompts, and decoding settings. Treat `E0` as an optional retrieval diagnostic.
 
 ### 13.2 Metrics
 
-- **End-to-end QA:** Exact Match (EM), token-level F1; support multiple gold answers and empty targets, using documented normalization.
+- **End-to-end QA.** Use the official TimeQA normalization and best-over-references EM and token F1 for one prediction per question. Freeze the rule for selecting a single benchmark prediction from multiple candidates. Document handling for empty targets and abstentions. Keep all supported candidates in the application output.
 - **By difficulty:** EM/F1 for `easy` versus `hard`.
+- **Uncertainty.** Report paired differences with 95% bootstrap confidence intervals, resampling by source page to account for questions sharing a source.
 - **Retrieval:** Recall@K and MRR@K **only when reliable relevant-passage labels or manually curated evidence mappings are available**. Do not treat answer-string occurrence alone as perfect relevance gold.
 - **LLM parser:** Field accuracy (subject, relation, operator, time) on a hand-labeled sample.
 - **Fact extractor:** Fact triple correctness, interval boundary correctness, grounded quotation rate on a hand-labeled sample.
 - **Temporal reasoner:** Unit-test accuracy / temporal constraint accuracy on synthetic and hand-checked facts.
 - **Ops:** Average / p95 latency, LLM token usage, number of calls, abstention rate.
 
-### 13.3 Suggested evaluation sample
+### 13.3 Evaluation splits and coverage
 
-Use official dev for development and official test only once decisions are frozen. Create a manually reviewed subset covering: `AT`, `BEFORE`, `AFTER`, `BETWEEN`, partial intervals, boundary years, no-answer, multiple answers, conflicting passages, and implicit event ordering. Publish annotation guidelines and count to make component metrics interpretable.
+Use the official dev files to tune the system, check the scoring protocol, and estimate runtime and cost. Freeze configurations before running the primary comparison on every item in the official `test.easy` and `test.hard` files. Record the dataset revision, attempted and scored item counts, and failures by difficulty. Keep abstentions in the denominator and disclose any items whose runs remain incomplete.
+
+Use a manually reviewed subset for component diagnostics. Cover `AT`, `BEFORE`, `AFTER`, `BETWEEN`, partial intervals, boundary years, no-answer, multiple answers, conflicting passages, and implicit event ordering. Publish the annotation rules and sample size.
 
 ### 13.4 Error taxonomy
 
@@ -824,12 +829,12 @@ Every failed QA example should be attributable to one or more categories, with t
 ### M7 — End-to-End API and UI
 
 **Tasks:** Orchestration, answer composer, source viewer, structured debug trace.  
-**Done when:** A query produces a grounded answer or appropriate abstention, and a user can inspect retrieval and evidence.
+**Done when:** A user can type a free-form question. CHRONOS searches the global TimeQA corpus and returns a grounded answer with inspectable evidence or an appropriate abstention.
 
 ### M8 — Evaluation and Research Report
 
 **Tasks:** Run baselines/ablations; EM/F1 by Easy/Hard; manual component analysis; reproducibility report.  
-**Done when:** Metrics and configs are saved, failure cases are classified, and results can be reproduced on the same dataset/version.
+**Done when:** The primary paired comparison covers the full official Easy and Hard test sets in `closed_context`. Save metrics, dataset revision, and configs, and classify failures for reproducibility.
 
 ---
 
@@ -900,7 +905,8 @@ These instructions should govern work performed from this document:
 | No temporal metadata filter during retrieval | Fixed | User-selected simplified architecture |
 | Passage Store retained | Fixed | Retrieve original source text by passage ID |
 | Answer composer = template by default | Recommended | Avoid redundant generative dependency; LLM option later |
-| Baseline evaluation in `closed_context` | Recommended | Easier causal diagnosis; global mode separately reported |
+| `E1` vs `E3` on full official Easy and Hard tests in `closed_context` | Fixed | Primary paper benchmark with the same questions and Top-K passages |
+| Free-form interactive demo in `corpus_rag` | Fixed | Users supply a question and CHRONOS searches TimeQA for evidence |
 | `BETWEEN_EVENTS` comprehensive support | Later | Requires event-anchor evidence and extra test cases |
 | Production web frontend | Later | Streamlit is enough for MVP |
 
@@ -936,7 +942,7 @@ These instructions should govern work performed from this document:
 
 ## 20. Definition of Done — CHRONOS MVP
 
-CHRONOS MVP is complete when an English TimeQA query can be run through BM25 + E5/FAISS + RRF, processed by a schema-validated query parser and grounded fact extractor, evaluated by the Python temporal reasoner, and returned as an answer or evidence-based abstention **with traceable passage citations**. The full process must be covered by tests and benchmarked against a conventional RAG baseline using an explicitly documented TimeQA evaluation protocol.
+CHRONOS MVP is complete when users can type a free-form question and the demo searches the global TimeQA corpus with BM25 + E5/FAISS + RRF. The pipeline uses a schema-validated query parser, grounded fact extractor, and Python temporal reasoner to return an answer with traceable passage citations or an evidence-based abstention. The pipeline must be covered by tests, and the paper must report the primary comparison against conventional hybrid RAG on the official Easy and Hard test sets in `closed_context`.
 
 **Short architecture summary:**
 
