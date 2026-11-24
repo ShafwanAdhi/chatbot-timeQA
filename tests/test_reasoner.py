@@ -1,0 +1,55 @@
+import pytest
+
+from chronos.extraction import GroundedFact, TemporalFact
+from chronos.passages import Passage
+from chronos.reasoner import classify, reason
+from chronos.temporal import TemporalQuery
+
+
+def query(operator="AT", start="1967", end=None, coverage="ANY"):
+    return TemporalQuery(subject="Carl Eric Almgren", relation="position_held",
+                         operator=operator, start=start, end=end, anchors=[], coverage=coverage)
+
+
+def fact(start="1961", end="1967", *, kind="INTERVAL", object="Chief of Staff",
+         polarity="AFFIRMED", source="p1"):
+    return TemporalFact(source_id=source, subject="Carl Eric Almgren", relation="held_position",
+                        object=object, kind=kind, start=start, end=end, polarity=polarity, quote=source)
+
+
+@pytest.mark.parametrize(("constraint", "evidence", "expected"), [
+    (query(), fact(), "MATCH"),
+    (query(start="1967-12-31"), fact(), "UNKNOWN"),
+    (query(coverage="FULL"), fact(), "UNKNOWN"),
+    (query(start="1970"), fact(), "MISMATCH"),
+    (query(start="2015"), fact("2010", None), "UNKNOWN"),
+    (query(start="2015"), fact("2018", None), "MISMATCH"),
+    (query("BEFORE", "2000-03"), fact("2000-03-01", None, kind="POINT"), "MISMATCH"),
+    (query("AFTER", "2000-03"), fact("2000-04-01", None, kind="POINT"), "MATCH"),
+    (query("BETWEEN", "2000-03", "2000-05"), fact("2000-05", None, kind="POINT"), "MATCH"),
+])
+def test_temporal_windows(constraint, evidence, expected):
+    assert classify(constraint, evidence) == expected
+
+
+def grounded(f):
+    return GroundedFact(f, Passage(f.source_id, "doc", "ctx", 0, f.quote, "hash", "idx", None))
+
+
+def test_conflict_drops_only_the_disputed_answer():
+    facts = [
+        grounded(fact()),
+        grounded(fact("1967-03-01", "1967-03-31", polarity="NEGATED", source="p2")),
+        grounded(fact(object="Advisor", source="p3")),
+        grounded(fact(object="Director", source="p4")),
+    ]
+    result = reason(query(), facts)
+    assert result.answers == ["Advisor", "Director"]
+    assert result.conflicts == ["Chief of Staff"]
+
+
+def test_disjoint_claims_in_the_same_query_year_do_not_conflict():
+    facts = [grounded(fact("1967-01-02", None, kind="POINT")), grounded(fact(
+        "1967-12-31", None, kind="POINT", polarity="NEGATED", source="p2",
+    ))]
+    assert reason(query(), facts).answers == ["Chief of Staff"]
