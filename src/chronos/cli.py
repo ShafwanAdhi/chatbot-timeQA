@@ -19,6 +19,24 @@ def _data(args: argparse.Namespace) -> None:
     print(f"Inspected {report['totals']['rows']} rows. Report: {args.output}")
 
 
+def _index(args: argparse.Namespace) -> None:
+    from chronos.artifacts import build_index, verify_index
+
+    if args.action == "verify":
+        report = verify_index(args.directory)
+        print(json.dumps({key: report[key] for key in (
+            "corpus_version", "counts", "duration_seconds", "artifact_bytes"
+        )}, indent=2))
+        return
+    sources = tuple(source for source in SOURCES if source.split in args.splits)
+    directory = build_index(
+        args.raw_dir, args.artifact_dir, sources,
+        limit_per_file=args.limit_per_file, batch_size=args.batch_size,
+        progress=lambda message: print(message, flush=True),
+    )
+    print(directory)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="chronos")
     command = parser.add_subparsers(dest="command", required=True)
@@ -31,6 +49,17 @@ def main() -> None:
     data.choices["inspect"].add_argument(
         "--output", type=Path, default=Path("data/processed/source_manifest.json")
     )
+    index = command.add_parser("index").add_subparsers(dest="action", required=True)
+    build = index.add_parser("build")
+    build.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
+    build.add_argument("--artifact-dir", type=Path, default=Path("artifacts"))
+    build.add_argument("--splits", nargs="+", choices=SPLITS, default=SPLITS)
+    build.add_argument("--limit-per-file", type=int)
+    build.add_argument("--batch-size", type=int, default=8)
+    build.set_defaults(run=_index)
+    verify = index.add_parser("verify")
+    verify.add_argument("directory", type=Path)
+    verify.set_defaults(run=_index)
     args = parser.parse_args()
     try:
         args.run(args)

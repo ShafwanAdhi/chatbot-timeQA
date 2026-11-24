@@ -2,7 +2,13 @@
 name = "chronos-timeqa"
 version = "0.1.0"
 requires-python = ">=3.11,<3.12"
-dependencies = []
+dependencies = [
+    "faiss-cpu>=1.12,<2",
+    "numpy>=2,<3",
+    "sentence-transformers>=5.1,<6",
+    "torch==2.9.1",
+    "transformers>=4.51,<5",
+]
 
 [project.scripts]
 chronos = "chronos.cli:main"
@@ -16,3 +22,11 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
