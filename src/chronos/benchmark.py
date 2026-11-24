@@ -11,6 +11,7 @@ from heapq import nsmallest
 from pathlib import Path
 from subprocess import check_output
 from time import monotonic, sleep
+from types import SimpleNamespace
 
 from chronos.temporal import Structured
 from chronos.timeqa import REVISION, SOURCES, iter_rows, project_context, source_digest
@@ -38,6 +39,10 @@ def quota_wait_seconds(header: str) -> int:
     return int(header) if re.fullmatch(r"[0-9]{1,9}", header) else 35
 
 
+def ranked_passage_hash(ids: list[str]) -> str:
+    return sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest()
+
+
 def score(prediction: str | None, targets: tuple[str, ...]) -> tuple[int, float]:
     if prediction is None or not targets:
         empty_match = int(prediction is None and not targets)
@@ -55,8 +60,11 @@ def score(prediction: str | None, targets: tuple[str, ...]) -> tuple[int, float]
     return exact, best
 
 
-def select_rows(raw_dir, source, limit, seed):
-    rows = iter_rows(raw_dir, source)
+def select_rows(raw_dir, source, limit, seed, *, cases=None, excluded_pages=()):
+    rows = (
+        row for row in iter_rows(raw_dir, source)
+        if (cases is None or row.key in cases) and row.idx.split("#", 1)[0] not in excluded_pages
+    )
     if limit is None:
         return rows
     # Rank identities only. Labels and passage content cannot affect membership.
@@ -86,6 +94,19 @@ def run(args):
     sources = [source for source in SOURCES if source.split == args.split]
     hashes = {s.filename: source_digest(args.raw_dir / s.filename, s) for s in sources}
     model = os.getenv("GROQ_MODEL", DEFAULT_MODEL)
+    case_file = args.cases or args.exclude_pages_from
+    cases, excluded_pages = None, set()
+    if case_file:
+        with case_file.open(encoding="utf-8") as report:
+            keys = {tuple(row["id"]) for line in report if (row := json.loads(line))["kind"] == "result"}
+        if not keys or any(len(key) != 3 or key[0] != args.split for key in keys):
+            raise ValueError("case report must contain results from the selected split")
+        if args.cases:
+            if args.limit_per_level is not None:
+                raise ValueError("use either --cases or --limit-per-level")
+            cases = keys
+        else:
+            excluded_pages = {key[2].split("#", 1)[0] for key in keys}
     prompt = DIRECT_PROMPT if args.method == "e1" else QUERY_PROMPT + EXTRACTION_PROMPT + REVIEW_PROMPT
     metadata = {
         "kind": "manifest", "revision": check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
@@ -94,15 +115,21 @@ def run(args):
         "model": model, "embedding": MODEL, "embedding_revision": MODEL_REVISION,
         "prompt_hash": sha256(prompt.encode()).hexdigest(), "method": args.method,
         "request_interval": args.request_interval,
+        "case_report_hash": sha256(case_file.read_bytes()).hexdigest() if case_file else None,
+        "case_filter": "include" if args.cases else "exclude_pages" if case_file else None,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     metrics = {"all": Counter(), "easy": Counter(), "hard": Counter()}
     completed = set()
 
-    def count(level, em, f1, error, answers):
+    def count(level, em, f1, error, answers, targets, any_em):
         for bucket in (metrics["all"], metrics[level]):
-            bucket.update(dict(rows=1, em=em, f1=f1, provider_errors=int(error is not None),
-                               abstentions=int(not answers and not error)))
+            bucket.update(dict(
+                rows=1, scored=int(error is None), em=em, f1=f1, any_em=any_em,
+                provider_errors=int(error is not None), abstentions=int(not answers and not error),
+                answerable_abstentions=int(bool(targets) and not answers and not error),
+                unanswerable_predictions=int(not targets and bool(answers) and not error),
+            ))
 
     if args.resume:
         with args.output.open(encoding="utf-8") as partial:
@@ -113,7 +140,8 @@ def run(args):
                 if row["kind"] != "result" or tuple(row["id"]) in completed:
                     raise ValueError("resume requires a partial report with unique results")
                 completed.add(tuple(row["id"]))
-                count(row["id"][1], row["em"], row["f1"], row["error"], row["answers"])
+                count(row["id"][1], row["em"], row["f1"], row["error"], row["answers"],
+                      row["targets"], row["any_em"])
 
     mode = "a" if args.resume else "x"
     usage = Counter()
@@ -154,25 +182,26 @@ def run(args):
         groq = Groq(api_key, client, model)
         retriever = HybridRetriever(E5Encoder())
         for source in sources:
-            for row in select_rows(args.raw_dir, source, args.limit_per_level, args.seed):
+            for row in select_rows(args.raw_dir, source, args.limit_per_level, args.seed,
+                                   cases=cases, excluded_pages=excluded_pages):
                 if row.key in completed:
                     continue
                 usage.clear()
                 started = monotonic()
                 answers, error = [], None
+                context = project_context(row)
+                hits = retriever.retrieve(row.question, args.top_k, source=context)
+                passages = [hit.passage for hit in hits]
+                passage_ids = [passage.passage_id for passage in passages]
                 for retry in range(2):
                     trace = {}
                     try:
-                        context = project_context(row)
                         if args.method == "e1":
-                            passages = [hit.passage for hit in retriever.retrieve(
-                                row.question, args.top_k, source=context,
-                            )]
-                            trace["passages"] = [passage.text for passage in passages]
                             direct = direct_answer(groq, row.question, passages)
                             answers = [direct] if direct and direct.strip() else []
                         else:
-                            answers = ask(retriever, groq, row.question, args.top_k,
+                            fixed = SimpleNamespace(retrieve=lambda *_args, **_kwargs: hits)
+                            answers = ask(fixed, groq, row.question, args.top_k,
                                           source=context, trace=trace).answers
                     except ProviderError as exc:
                         error = exc.code
@@ -183,23 +212,31 @@ def run(args):
                     break
                 prediction = answers[0] if answers else None
                 em, f1 = score(prediction, row.targets) if not error else (0, 0.0)
-                passages = trace.pop("passages", [])
+                any_em = max((score(answer, row.targets)[0] for answer in answers), default=em)
+                trace.pop("passages", None)
                 answer_in_passages = any(
                     (gold := normalize_answer(target)) and
-                    any(f" {gold} " in f" {normalize_answer(passage)} " for passage in passages)
+                    any(f" {gold} " in f" {normalize_answer(passage.text)} " for passage in passages)
                     for target in row.targets
                 )
                 write({
                     "kind": "result", "id": row.key, "question": row.question, "targets": row.targets,
                     "answers": answers, "em": em, "f1": f1, "error": error,
+                    "any_em": any_em, "ranked_passages": passage_ids,
+                    "passage_hash": ranked_passage_hash(passage_ids),
                     "answer_in_passages": answer_in_passages, "provider": dict(usage),
                     "elapsed_seconds": round(monotonic() - started, 3), **trace,
                 })
-                count(row.level, em, f1, error, answers)
+                count(row.level, em, f1, error, answers, row.targets, any_em)
+                completed.add(row.key)
                 print(row.level, metrics[row.level]["rows"], f"EM={em}", error or "", flush=True)
+        if cases is not None and completed != cases:
+            raise ValueError("some case IDs were not found in the pinned split")
         summary = {
-            group: {**counts, "em": counts["em"] / max(1, counts["rows"]),
-                    "f1": counts["f1"] / max(1, counts["rows"])}
+            group: {**counts, **{
+                metric: counts[metric] / counts["scored"] if counts["scored"] else None
+                for metric in ("em", "f1", "any_em")
+            }}
             for group, counts in metrics.items()
         }
         write({"kind": "summary", **summary})
@@ -216,4 +253,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--resume", action="store_true")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--cases", type=Path, help="Replay case IDs from an existing JSONL report")
+    selection.add_argument("--exclude-pages-from", type=Path, help="Exclude pages from an existing JSONL report")
     parser.set_defaults(run=run)
