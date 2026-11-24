@@ -4,9 +4,9 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from chronos.extraction import extract_facts
+from chronos.extraction import extract_facts, review_facts
 from chronos.llm import Groq, parse_query
-from chronos.reasoner import reason
+from chronos.reasoner import classify, reason
 from chronos.retrieval import HybridRetriever
 from chronos.temporal import normalize
 from chronos.timeqa import SourceContext
@@ -42,10 +42,21 @@ def ask(
     hits = retriever.retrieve(question, top_k, source=source)
     if trace is not None:
         trace["passages"] = [hit.passage.text for hit in hits]
-    facts = extract_facts(groq, [hit.passage for hit in hits], query.relation) if hits else []
+    candidates = []
+    facts = extract_facts(
+        groq, [hit.passage for hit in hits], query.relation, subject=query.subject, review=candidates,
+    ) if hits else []
+    result = reason(query, facts)
+    if not result.answers or any(item.fact.polarity == "NEGATED" for item in candidates):
+        review = [
+            item for item in candidates
+            if normalize(item.fact.subject) == normalize(query.subject)
+            and classify(query, item.fact) != "MISMATCH"
+        ]
+        facts.extend(review_facts(groq, review))
+        result = reason(query, facts)
     if trace is not None:
         trace["facts"] = [item.fact.model_dump() for item in facts]
-    result = reason(query, facts)
     labels = {normalize(answer): answer for answer in result.answers}
     evidence = {
         (labels[normalize(item.fact.object)], item.passage.passage_id, item.passage.source_url, item.fact.quote)

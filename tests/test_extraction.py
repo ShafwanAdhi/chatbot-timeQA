@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from chronos.extraction import extract_facts
+from chronos.extraction import extract_facts, review_facts
 from chronos.llm import Groq
 from chronos.passages import Passage
 from test_llm import completion
@@ -90,3 +90,20 @@ def test_explicit_relation_with_article_subject_surname(relation, title, quote, 
     with httpx.Client(transport=httpx.MockTransport(lambda _: completion({"facts": [raw]}))) as client:
         hit, = extract_facts(Groq("key", client), [passage], relation)
         assert hit.fact.quote == quote
+
+
+def test_review_preserves_quote_and_cannot_reinstate_missing_dates():
+    quote = "Alice joined the faculty of Acme in 2001."
+    passage = Passage("p", "d", "c", 0, quote, "hash", "idx", None)
+    raw = {
+        "source_id": "p", "subject": "Alice", "object": "Acme", "relation": "employer",
+        "kind": "POINT", "start": "2001", "end": None, "polarity": "AFFIRMED", "quote": quote,
+    }
+    replies = iter([completion({"facts": [raw, raw | {"start": "2002"}]}),
+                    completion({"supported": [1, 2]})])
+    with httpx.Client(transport=httpx.MockTransport(lambda _: next(replies))) as client:
+        groq = Groq("key", client)
+        candidates = []
+        assert extract_facts(groq, [passage], "employer", review=candidates) == []
+        hit, = review_facts(groq, candidates)
+        assert hit.fact.quote == quote and hit.fact.start == "2001"

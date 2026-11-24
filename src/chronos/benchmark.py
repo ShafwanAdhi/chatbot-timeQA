@@ -52,7 +52,7 @@ def run(args):
     import httpx
 
     from chronos.embeddings import E5Encoder, MODEL, MODEL_REVISION
-    from chronos.extraction import EXTRACTION_PROMPT
+    from chronos.extraction import EXTRACTION_PROMPT, REVIEW_PROMPT
     from chronos.llm import DEFAULT_MODEL, QUERY_PROMPT, Groq, ProviderError
     from chronos.pipeline import ask
     from chronos.retrieval import HybridRetriever
@@ -72,7 +72,7 @@ def run(args):
         "dataset_revision": REVISION, "sources": hashes, "split": args.split, "seed": args.seed,
         "limit_per_level": args.limit_per_level, "mode": "closed_context", "top_k": args.top_k,
         "model": model, "embedding": MODEL, "embedding_revision": MODEL_REVISION,
-        "prompt_hash": sha256((QUERY_PROMPT + EXTRACTION_PROMPT).encode()).hexdigest(),
+        "prompt_hash": sha256((QUERY_PROMPT + EXTRACTION_PROMPT + REVIEW_PROMPT).encode()).hexdigest(),
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     metrics = {"all": Counter(), "easy": Counter(), "hard": Counter()}
