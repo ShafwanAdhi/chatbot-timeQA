@@ -72,3 +72,13 @@ def test_groq_schema_error_uses_the_single_validation_retry():
     ])
     with httpx.Client(transport=httpx.MockTransport(lambda _: next(replies))) as client:
         assert parse_query(Groq("key", client), "Who employed Alice in 2001?").subject == "Alice"
+
+
+def test_parser_rejects_reversed_explicit_cutoff():
+    output = {
+        "subject": "Alice", "relation": "employer", "operator": "AFTER", "start": "2001",
+        "end": None, "anchors": [], "coverage": "ANY",
+    }
+    with httpx.Client(transport=httpx.MockTransport(lambda _: completion(output))) as client:
+        with pytest.raises(ProviderError, match="GROQ_INVALID_OUTPUT"):
+            parse_query(Groq("key", client), "Who employed Alice before 2001?")

@@ -258,12 +258,15 @@ For played_for, signing or joining alone is insufficient evidence.
 Abstain for unclear or contradictory evidence. Do not answer a question or amend facts."""
 
 
-def review_facts(groq: Groq, candidates: list[GroundedFact]) -> list[GroundedFact]:
+def review_facts(
+    groq: Groq, candidates: list[GroundedFact], *, trace: dict | None = None,
+) -> list[GroundedFact]:
     unique = {
-        (normalize(item.fact.object), item.fact.quote, item.fact.start, item.fact.end): item
-        for item in candidates
+        (item.passage.passage_id, normalize(item.fact.subject), normalize(item.fact.object),
+         item.fact.polarity, item.fact.quote, item.fact.start, item.fact.end): item
+        for item in reversed(candidates)
     }
-    ranked = list(unique.values())[:6]
+    ranked = list(reversed(unique.values()))[:6]
     if not ranked:
         return []
     claims = []
@@ -273,8 +276,16 @@ def review_facts(groq: Groq, candidates: list[GroundedFact]) -> list[GroundedFac
         claims.append({
             "id": i, "fact": item.fact.model_dump(exclude={"source_id"}),
             "page": item.passage.source_url,
-            "surrounding": item.passage.text[max(0, offset - 350):offset + len(quote) + 180],
+            "surrounding": item.passage.text[
+                max((m.end() for m in list(CLAUSE_BREAK.finditer(item.passage.text, 0, offset))[:-1]),
+                    default=0):offset + len(quote)
+            ],
         })
     reviewed = groq.structured(FactReview, REVIEW_PROMPT, {"claims": claims})
     approved = set(reviewed.supported)
+    if trace is not None:
+        trace["review"] = [
+            {"fact": item.fact.model_dump(), "approved": i in approved}
+            for i, item in enumerate(ranked, 1)
+        ]
     return [item for i, item in enumerate(ranked, 1) if i in approved]

@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from chronos.extraction import extract_facts, review_facts
+from chronos.extraction import extract_facts, relation_key, review_facts
 from chronos.llm import Groq, parse_query
 from chronos.reasoner import classify, reason
 from chronos.retrieval import HybridRetriever
@@ -30,7 +30,7 @@ class Answer(BaseModel):
 
 def ask(
     retriever: HybridRetriever, groq: Groq, question: str, top_k: int = 5,
-    *, source: SourceContext | None = None, trace: dict | None = None,
+    *, source: SourceContext | None = None, trace: dict | None = None, hits=None,
 ) -> Answer:
     mode = "closed_context" if source is not None else "corpus_rag"
     query = parse_query(groq, question)
@@ -39,31 +39,55 @@ def ask(
     if query.operator in ("UNSPECIFIED", "BETWEEN_EVENTS"):
         return Answer(status="INSUFFICIENT_EVIDENCE", answer=None, answers=[],
                       retrieval_mode=mode, evidence=[], conflicts=[])
-    hits = retriever.retrieve(question, top_k, source=source)
+    if hits is None:
+        hits = retriever.retrieve(question, top_k, source=source)
     if trace is not None:
         trace["passages"] = [hit.passage.text for hit in hits]
     candidates = []
+    decisions = [] if trace is not None else None
+    if trace is not None:
+        trace["candidate_decisions"] = decisions
     facts = extract_facts(
         groq, [hit.passage for hit in hits], query.relation, subject=query.subject,
-        window=query.model_dump(include={"operator", "start", "end"}), review=candidates,
+        window=query.model_dump(include={"operator", "start", "end"}), review=candidates, trace=decisions,
     ) if hits else []
     if trace is not None:
         trace["direct_fact_count"] = len(facts)
         trace["review_candidate_count"] = len(candidates)
     ranks = {hit.passage.passage_id: rank for rank, hit in enumerate(hits)}
-    facts.sort(key=lambda item: ranks[item.passage.passage_id])
+    def priority(item):
+        fact = item.fact
+        precision = min((len(value) for value in (fact.start, fact.end) if value is not None), default=0)
+        return ranks[item.passage.passage_id], not item.direct, -precision
+
+    facts.sort(key=priority)
     result = reason(query, facts)
-    if not result.answers or any(item.fact.polarity == "NEGATED" for item in candidates):
-        review = [
-            item for item in candidates
-            if normalize(item.fact.subject) == normalize(query.subject)
-            and classify(query, item.fact) != "MISMATCH"
-        ]
-        facts.extend(review_facts(groq, review))
-        facts.sort(key=lambda item: ranks[item.passage.passage_id])
+    existing = {normalize(obj) for obj in result.answers}
+    review = [
+        item for item in candidates
+        if normalize(item.fact.subject) == normalize(query.subject)
+        and (
+            (item.fact.polarity == "AFFIRMED" and normalize(item.fact.object) not in existing
+             and classify(query, item.fact) == "MATCH")
+            or (item.fact.polarity == "NEGATED" and normalize(item.fact.object) in existing
+                and classify(query, item.fact) != "MISMATCH")
+        )
+    ]
+    if review:
+        approved = review_facts(groq, sorted(review, key=priority), trace=trace)
+        facts.extend(approved)
+        facts.sort(key=priority)
         result = reason(query, facts)
     if trace is not None:
-        trace["facts"] = [item.fact.model_dump() for item in facts]
+        trace["facts"] = [
+            item.fact.model_dump() | {
+                "direct": item.direct, "temporal_match": classify(query, item.fact),
+                "subject_matches": normalize(query.subject) == normalize(item.fact.subject),
+                "relation_matches": relation_key(query.relation) == relation_key(item.fact.relation),
+            }
+            for item in facts
+        ]
+        trace["conflicts"] = result.conflicts
     labels = {normalize(answer): answer for answer in result.answers}
     evidence = {
         (labels[normalize(item.fact.object)], item.passage.passage_id, item.passage.source_url, item.fact.quote)

@@ -1,12 +1,13 @@
 """Groq structured chat transport and temporal query parsing."""
 
 import json
+import re
 from collections.abc import Callable
 from typing import TypeVar
 
 import httpx
 
-from chronos.temporal import Structured, TemporalQuery, contains_phrase, date_literals
+from chronos.temporal import Structured, TemporalQuery, contains_phrase, date_mentions
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_MODEL = "openai/gpt-oss-20b"
@@ -96,9 +97,19 @@ Use coverage FULL only for an explicit whole-period request; otherwise use ANY."
 
 
 def parse_query(groq: Groq, question: str) -> TemporalQuery:
-    literals = date_literals(question)
+    mentions = list(date_mentions(question))
+    literals = {value for value, _, _ in mentions}
+    cutoff = None
+    if len(mentions) == 1:
+        _, start, _ = mentions[0]
+        prefix = question[:start]
+        marker = re.search(r"\b(before|after|sebelum|setelah|sesudah)\s*$", prefix, re.I)
+        if marker and not re.search(r"\bnamed\s+after\s*$", prefix, re.I):
+            cutoff = "BEFORE" if marker[1].casefold() in {"before", "sebelum"} else "AFTER"
 
     def grounded(query: TemporalQuery) -> None:
+        if cutoff is not None and query.operator != cutoff:
+            raise ValueError("operator contradicts explicit cutoff")
         if query.start is not None and not contains_phrase(question, query.subject):
             raise ValueError("subject absent from question")
         if any(value is not None and value not in literals for value in (query.start, query.end)):
