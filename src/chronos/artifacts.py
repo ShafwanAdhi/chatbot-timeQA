@@ -27,6 +27,11 @@ SQLITE_FILE = "passages.sqlite"
 FAISS_FILE = "faiss.index"
 ROW_MAP_FILE = "row_to_passage_id.json"
 ASSETS = (SQLITE_FILE, FAISS_FILE, ROW_MAP_FILE)
+EMBEDDING_CONTRACT = {
+    "model": MODEL, "revision": MODEL_REVISION, "dimension": DIMENSION,
+    "passage_prefix": PASSAGE_PREFIX, "query_prefix": QUERY_PREFIX,
+    "metric": "IndexFlatIP", "normalize": True,
+}
 
 
 def _sha(path: Path) -> str:
@@ -62,13 +67,17 @@ class RetrievalIndex:
 
 
 @contextmanager
-def open_index(directory: Path) -> Iterator[RetrievalIndex]:
+def open_index(directory: Path, *, expected_generation: str | None = None) -> Iterator[RetrievalIndex]:
     """Open a trusted local generation after validating its manifest and mapping."""
     manifest = json.loads((directory / "manifest.json").read_bytes())
     config = manifest["config"]
     generation = manifest["corpus_version"]
     if config["schema_version"] != SCHEMA_VERSION or _generation(config) != generation:
         raise ValueError("index manifest version or configuration checksum mismatch")
+    if expected_generation is not None and generation != expected_generation:
+        raise ValueError("index manifest does not match requested generation")
+    if any(config["embedding"].get(key) != value for key, value in EMBEDDING_CONTRACT.items()):
+        raise ValueError("index embedding contract does not match the query encoder")
     if set(manifest["files"]) != set(ASSETS):
         raise ValueError("invalid index asset list")
     for filename in ASSETS:
@@ -98,8 +107,8 @@ def open_index(directory: Path) -> Iterator[RetrievalIndex]:
         yield RetrievalIndex(connection, dense, ids, manifest)
 
 
-def verify_index(directory: Path) -> dict:
-    with open_index(directory) as index:
+def verify_index(directory: Path, *, expected_generation: str | None = None) -> dict:
+    with open_index(directory, expected_generation=expected_generation) as index:
         if index.connection.execute("PRAGMA quick_check").fetchone() != ("ok",):
             raise ValueError("SQLite integrity check failed")
         documents_count = index.connection.execute(
@@ -136,7 +145,6 @@ def build_index(
     *,
     limit_per_file: int | None = None,
     batch_size: int = 8,
-    encoder_factory=None,
     progress=None,
 ) -> Path:
     if not sources or batch_size < 1 or (limit_per_file is not None and limit_per_file < 1):
@@ -154,9 +162,7 @@ def build_index(
         "limit_per_file": limit_per_file,
         "chunking": {"version": CHUNK_VERSION, "tokens": CHUNK_TOKENS, "overlap": OVERLAP_TOKENS},
         "bm25_tokenizer": FTS_TOKENIZER,
-        "embedding": {"model": MODEL, "revision": MODEL_REVISION, "dimension": DIMENSION,
-                      "passage_prefix": PASSAGE_PREFIX, "query_prefix": QUERY_PREFIX,
-                      "metric": "IndexFlatIP", "normalize": True, "batch_size": batch_size, "device": "cpu"},
+        "embedding": EMBEDDING_CONTRACT | {"batch_size": batch_size, "device": "cpu"},
         "dependencies": {name: version(name) for name in (
             "torch", "transformers", "tokenizers", "sentence-transformers", "faiss-cpu", "numpy"
         )} | {"sqlite": sqlite3.sqlite_version},
@@ -164,7 +170,7 @@ def build_index(
     generation = _generation(config)
     final = artifact_dir / generation
     if final.exists():
-        verify_index(final)
+        verify_index(final, expected_generation=generation)
         return final
 
     start = monotonic()
@@ -175,7 +181,7 @@ def build_index(
     )
     if not corpus:
         raise ValueError("no source contexts to index")
-    encoder = encoder_factory() if encoder_factory else E5Encoder(batch_size)
+    encoder = E5Encoder(batch_size)
     chunker = Chunker(encoder.tokenizer)
     passages = sorted(
         (passage for document in corpus for passage in chunker.split(document)),
@@ -214,11 +220,11 @@ def build_index(
             "artifact_bytes": sum((directory / name).stat().st_size for name in ASSETS),
         }
         (directory / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        verify_index(directory)
+        verify_index(directory, expected_generation=generation)
         try:
             directory.rename(final)
         except OSError:
             if not final.is_dir():
                 raise
-            verify_index(final)
+            verify_index(final, expected_generation=generation)
     return final

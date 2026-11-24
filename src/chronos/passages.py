@@ -13,7 +13,7 @@ from chronos.timeqa import SourceContext
 
 CHUNK_TOKENS = 256
 OVERLAP_TOKENS = 48
-CHUNK_VERSION = 1
+CHUNK_VERSION = 2
 FTS_TOKENIZER = "unicode61 remove_diacritics 0"
 BOUNDARY = re.compile(r"\n\s*\n|(?<=[.!?])\s+")
 WORDS = re.compile(r"[^\W_]+")
@@ -48,8 +48,8 @@ def _page_identity(source: SourceContext) -> tuple[str, str | None]:
     path = source.source_idx.partition("#")[0]
     if path.startswith("/wiki/"):
         title = unquote(path[len("/wiki/"):]).strip().replace(" ", "_")
-        if title and "/" not in title and title not in (".", ".."):
-            slug = quote(title, safe="()_")
+        if all(part and part not in (".", "..") for part in title.split("/")):
+            slug = quote(title, safe="()_/")
             return f"wiki:{slug}", f"https://en.wikipedia.org/wiki/{slug}"
     return f"context:{_text_hash(' '.join(source.text.split()))}", None
 

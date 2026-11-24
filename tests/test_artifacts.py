@@ -1,10 +1,11 @@
 import json
 from hashlib import sha256
-
-from chronos.artifacts import build_index, open_index, verify_index
+from shutil import copytree
 
 import numpy as np
 import pytest
+
+from chronos.artifacts import build_index, open_index, verify_index
 from test_passages import word_tokenizer
 from test_timeqa import write_source
 
@@ -18,6 +19,11 @@ class FixtureEncoder:
         for row, text in zip(vectors, texts, strict=True):
             row[int("Almgren" not in text)] = 1
         return vectors
+
+
+@pytest.fixture(autouse=True)
+def fixture_encoder(monkeypatch):
+    monkeypatch.setattr("chronos.artifacts.E5Encoder", lambda batch_size: FixtureEncoder())
 
 
 def corpus(tmp_path):
@@ -34,10 +40,10 @@ def corpus(tmp_path):
     return (write_source(tmp_path / "dev.easy.json", data),)
 
 
-def test_reloads_both_indexes_with_exact_ids_and_no_labels(tmp_path):
+def test_reloads_both_indexes_with_exact_ids_and_no_labels(tmp_path, monkeypatch):
     sources = corpus(tmp_path)
     root = tmp_path / "artifacts"
-    folder = build_index(tmp_path, root, sources, encoder_factory=FixtureEncoder)
+    folder = build_index(tmp_path, root, sources)
     report = verify_index(folder)
     assert report["counts"] == {"documents": 2, "passages": 2, "origins": 2}
     query = np.eye(1, 768, dtype=np.float32)
@@ -50,14 +56,15 @@ def test_reloads_both_indexes_with_exact_ids_and_no_labels(tmp_path):
     for path in folder.iterdir():
         assert b"SECRET_" not in path.read_bytes()
 
-    def unexpected_encoder():
+    def unexpected_encoder(batch_size):
         pytest.fail("reuse should not load the encoder")
 
-    assert build_index(tmp_path, root, sources, encoder_factory=unexpected_encoder) == folder
+    monkeypatch.setattr("chronos.artifacts.E5Encoder", unexpected_encoder)
+    assert build_index(tmp_path, root, sources) == folder
 
 
 def test_mismatched_mapping_fails_even_with_a_matching_file_checksum(tmp_path):
-    folder = build_index(tmp_path, tmp_path / "artifacts", corpus(tmp_path), encoder_factory=FixtureEncoder)
+    folder = build_index(tmp_path, tmp_path / "artifacts", corpus(tmp_path))
     rows = folder / "row_to_passage_id.json"
     data = json.dumps(list(reversed(json.loads(rows.read_text())))).encode()
     rows.write_bytes(data)
@@ -69,16 +76,40 @@ def test_mismatched_mapping_fails_even_with_a_matching_file_checksum(tmp_path):
         verify_index(folder)
 
 
-def test_interrupted_build_preserves_previous_generation(tmp_path):
+def test_interrupted_build_preserves_previous_generation(tmp_path, monkeypatch):
     sources = corpus(tmp_path)
     root = tmp_path / "artifacts"
-    previous = build_index(tmp_path, root, sources, limit_per_file=1, encoder_factory=FixtureEncoder)
+    previous = build_index(tmp_path, root, sources, limit_per_file=1)
 
     class InterruptedEncoder(FixtureEncoder):
         def encode_passages(self, texts):
             raise KeyboardInterrupt
 
+    monkeypatch.setattr("chronos.artifacts.E5Encoder", lambda batch_size: InterruptedEncoder())
     with pytest.raises(KeyboardInterrupt):
-        build_index(tmp_path, root, sources, encoder_factory=InterruptedEncoder)
+        build_index(tmp_path, root, sources)
     assert list(root.iterdir()) == [previous]
     assert verify_index(previous)["counts"]["passages"] == 1
+
+
+def test_build_rejects_smoke_generation_at_full_generation_path(tmp_path):
+    sources = corpus(tmp_path)
+    root = tmp_path / "artifacts"
+    smoke = build_index(tmp_path, root, sources, limit_per_file=1)
+    full = build_index(tmp_path, root, sources)
+    alternate = tmp_path / "alternate"
+    copytree(smoke, alternate / full.name)
+    with pytest.raises(ValueError, match="requested generation"):
+        build_index(tmp_path, alternate, sources)
+
+
+def test_loader_rejects_a_different_embedding_checkpoint(tmp_path):
+    folder = build_index(tmp_path, tmp_path / "artifacts", corpus(tmp_path))
+    path = folder / "manifest.json"
+    report = json.loads(path.read_text())
+    report["config"]["embedding"]["revision"] = "another-checkpoint"
+    canonical = json.dumps(report["config"], sort_keys=True, separators=(",", ":")).encode()
+    report["corpus_version"] = sha256(canonical).hexdigest()
+    path.write_text(json.dumps(report))
+    with pytest.raises(ValueError, match="embedding contract"):
+        verify_index(folder)

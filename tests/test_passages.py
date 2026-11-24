@@ -38,6 +38,12 @@ def test_chunks_preserve_unicode_and_overlap_without_exceeding_budget():
     assert chunks == chunker.split(document)
 
 
+def test_wikipedia_subpage_title_keeps_provenance():
+    source = SourceContext("/wiki/2/17th_Battalion_(Australia)#P4791#0", "dev", "easy", "Test.")
+    document, = documents([source])
+    assert document.source_url == "https://en.wikipedia.org/wiki/2/17th_Battalion_(Australia)"
+
+
 def test_closed_context_keeps_only_active_passages_and_accepts_raw_queries():
     chunker = Chunker(word_tokenizer)
     first = SourceContext("/wiki/One#P39#0", "dev", "easy", "Almgren held office in 1965.")
