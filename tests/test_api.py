@@ -55,7 +55,8 @@ async def test_ask_runs_real_retrieval_with_mock_groq(tmp_path, monkeypatch):
             "source_id": source["source_id"], "subject": "Almgren",
             "relation": "position_held", "object": source["text"].split()[2], "kind": "POINT",
             "start": "1965", "end": None, "polarity": "AFFIRMED", "quote": source["text"],
-        } for source in payload["passages"] if source["text"].startswith("Almgren")]})
+        } for passage in payload["passages"] for source in passage["spans"]
+            if source["text"].startswith("Almgren")]})
 
     app = create_app(directory, api_key="secret", transport=httpx.MockTransport(mock))
     transport = httpx.ASGITransport(app=app)

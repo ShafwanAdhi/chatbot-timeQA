@@ -22,7 +22,7 @@ RELATIONS = {
 RELATION_CUES = {
     "position_held": r"held the position of|held|served as|worked as|became|was elected(?: as)?|was appointed(?: as)?|was",
     "employer": r"worked for|works for|(?:was )?employed by|was an employee of",
-    "played_for": r"played(?: on loan)? for|plays for|was loaned to|signed for|signed with|played with",
+    "played_for": r"played(?: on loan)? for|plays for|played with",
     "attended": r"attended|studied at|was educated at|graduated from|went to|interned at",
     "member_of_party": r"was a member of|joined|belonged to",
     "owner": r"was owned by|is owned by",
@@ -33,6 +33,7 @@ RELATION_CUES = {
 }
 CLAUSE_BREAK = re.compile(r";\s*|(?<=[.!?])\s+(?=[A-Z])")
 NEGATION = re.compile(r"\b(?:not|never|no|neither)\b")
+INDIRECT = re.compile(r"\b(?:who|which|denied|claimed|said|would|might|planned|expected)\b", re.I)
 
 
 def relation_key(text: str) -> str:
@@ -80,6 +81,7 @@ class FactReview(Structured):
 class GroundedFact:
     fact: TemporalFact
     passage: Passage
+    direct: bool = True
 
 
 EXTRACTION_PROMPT = """Extract facts for the requested relation from supplied passages.
@@ -95,7 +97,9 @@ Use NEGATED only when the source explicitly denies the same relation for that ob
 Copy one contiguous quote per fact that directly supports the named subject, object,
 relation and each reported date. Copy the entire object phrase verbatim. For a position,
 keep the job title and its qualifiers (e.g. "Director of the Institute", not "Institute").
-Use the supplied source_id. Prefer the most relevant well-supported facts, at most three per passage.
+Use the span's supplied source_id, not the passage number alone. A preceding sentence
+can identify a pronoun but cannot supply unrelated dates. Prefer the most relevant
+well-supported facts, at most three per passage.
 Return no facts if the passages lack supporting evidence."""
 
 
@@ -122,16 +126,22 @@ def _grounds_time(fact: TemporalFact, clause: str) -> bool:
         return True
     if len(mentions) == 1:
         _, start, _ = mentions[0]
-        return re.search(r"\b(?:before|after|until|till)\s*$", clause[:start], re.I) is None
+        cue = re.search(r"\b(before|after|until|till|since|from)\s*$", clause[:start], re.I)
+        if fact.kind == "INTERVAL":
+            return bool(fact.start and cue and cue[1].casefold() in {"since", "from"})
+        return cue is None
     _, start, first_end = mentions[0]
     _, second_start, _ = mentions[1]
     separator = clause[first_end:second_start].strip().casefold()
-    return separator in {"to", "through", "-", "\u2013", "\u2014"} or (
+    continuation = relation_key(fact.relation) == "position_held" and separator in {
+        ", holding this office until", ", holding the office until",
+    }
+    return continuation or separator in {"to", "through", "-", "\u2013", "\u2014"} or (
         separator == "and" and re.search(r"\bbetween\s*$", clause[:start], re.I) is not None
     )
 
 
-def _grounds_fact(fact: TemporalFact, quote: str, source: Passage) -> bool:
+def _grounds_fact(fact: TemporalFact, quote: str, source: Passage, antecedent: bool = False) -> bool:
     subject, obj = normalize(fact.subject), normalize(fact.object)
     cue = RELATION_CUES.get(relation_key(fact.relation))
     if not subject or not obj or cue is None:
@@ -141,13 +151,19 @@ def _grounds_fact(fact: TemporalFact, quote: str, source: Passage) -> bool:
     alias = ""
     if subject == article_name and " " in subject:
         alias = rf"|^{re.escape(subject.rsplit(' ', 1)[1])}"
+    if antecedent:
+        alias += r"|^(?:he|she|they)"
     pattern = re.compile(
-        rf"(?:(?<!\w){re.escape(subject)}{alias}) (?P<qualifier>(?:\w+ ){{0,5}})"
+        rf"(?:(?<!\w){re.escape(subject)}{alias}) "
+        rf"(?P<qualifier>(?:(?:not|never|did|also|then|later|previously) ){{0,3}})"
         rf"(?:{cue}) (?P<after>(?:(?:not|never|no|neither) )?)(?:the |a |an )?{re.escape(obj)}(?!\w)"
     )
     for clause in CLAUSE_BREAK.split(quote):
         match = pattern.search(normalize(clause))
-        if match is None or not _grounds_time(fact, clause):
+        if match is None or INDIRECT.search(clause) or not _grounds_time(fact, clause):
+            continue
+        if not re.match(r"^(?:$|\d|in\b|on\b|from\b|between\b|since\b|during\b)",
+                        normalize(clause)[match.end():].strip()):
             continue
         if bool(NEGATION.search(match["qualifier"] + match["after"])) == (fact.polarity == "NEGATED"):
             return True
@@ -157,34 +173,80 @@ def _grounds_fact(fact: TemporalFact, quote: str, source: Passage) -> bool:
 def extract_facts(
     groq: Groq, passages: list[Passage], relation: str, *,
     subject: str | None = None, window: dict | None = None, review: list[GroundedFact] | None = None,
+    trace: list[dict] | None = None,
 ) -> list[GroundedFact]:
-    sources = {str(i): passage for i, passage in enumerate(passages, 1)}
+    sources = {}
+    payload = []
+    for i, passage in enumerate(passages, 1):
+        boundaries = [(0, 0), *(m.span() for m in CLAUSE_BREAK.finditer(passage.text)),
+                      (len(passage.text), len(passage.text))]
+        spans = []
+        for j, (_, start) in enumerate(boundaries[:-1], 1):
+            end = boundaries[j][0]
+            span_id = str(i) if len(boundaries) == 2 else f"{i}.{j}"
+            sources[span_id] = passage, start, end, boundaries[max(0, j - 2)][1]
+            spans.append({"source_id": span_id, "text": passage.text[start:end]})
+        payload.append({"spans": spans})
     batch = groq.structured(FactBatch, EXTRACTION_PROMPT, {
         "relation": relation_key(relation),
         "subject": subject,
         "requested_window": window,
-        "passages": [{"source_id": key, "text": passage.text} for key, passage in sources.items()],
+        "passages": payload,
     }, max_completion_tokens=2048)
     result = []
     for candidate in batch.facts:
+        record = {"candidate": candidate.model_dump(), "decision": "invalid_time"}
+        if trace is not None:
+            trace.append(record)
         try:
             fact = TemporalFact.model_validate(candidate.model_dump())
         except ValidationError:
             continue
-        source = sources.get(fact.source_id)
-        if source is None:
+        span = sources.get(fact.source_id)
+        if span is None:
+            record["decision"] = "unknown_span"
             continue
-        quote = _restore_quote(source.text, fact.quote)
-        if not quote or relation_key(fact.relation) != relation_key(relation):
+        source, start, end, previous_start = span
+        record["passage_id"] = source.passage_id
+        quote = _restore_quote(source.text[start:end], fact.quote)
+        if not quote:
+            record["decision"] = "quote_mismatch"
             continue
-        entry = GroundedFact(fact.model_copy(update={"quote": quote, "source_id": source.passage_id}), source)
-        if _grounds_fact(fact, quote, source):
+        if relation_key(fact.relation) != relation_key(relation):
+            record["decision"] = "relation_mismatch"
+            continue
+        if not _grounds_time(fact, quote):
+            record["decision"] = "time_not_linked"
+            continue
+        previous = source.text[previous_start:start].strip()
+        name = normalize(fact.subject)
+        # ponytail: resolve simple adjacent biography sentences; leave ambiguous antecedents for review.
+        antecedent = bool(name and re.match(r"^(?:he|she|they)\b", quote, re.I)
+                          and normalize(previous).startswith(name + " ")
+                          and not re.search(r"[,;]|\b(?:and|with|by)\b", previous, re.I)
+                          and not re.search(r"\b(?:met|visited|married|told|joined|saw)\b|\b[A-Z]\w+\s+[A-Z]\w+\b",
+                                            previous[len(fact.subject):]))
+        if INDIRECT.search(quote) or (relation_key(relation) == "played_for" and
+                                     re.search(r"\b(?:signed|contract)\b", quote, re.I)
+                                     and not re.search(r"\bplayed\b", quote, re.I)):
+            record["decision"] = "unsupported_clause"
+            continue
+        direct = _grounds_fact(fact, quote, source, antecedent)
+        if antecedent and direct:
+            quote = source.text[previous_start:source.text.index(quote, start, end) + len(quote)]
+        entry = GroundedFact(fact.model_copy(update={"quote": quote, "source_id": source.passage_id}), source, direct)
+        if direct:
+            record["decision"] = "direct"
             result.append(entry)
         elif review is not None and fact.kind != "UNKNOWN" and contains_phrase(quote, fact.object):
             # Only offer genuine quotes with explicit dates and consistent polarity for review.
             if (bool(NEGATION.search(normalize(quote))) == (fact.polarity == "NEGATED")
                     and any(_grounds_time(fact, clause) for clause in CLAUSE_BREAK.split(quote))):
                 review.append(entry)
+                record["decision"] = "review_candidate"
+                continue
+        if not direct:
+            record["decision"] = "relation_not_linked"
     return result
 
 
@@ -192,7 +254,7 @@ REVIEW_PROMPT = """Review proposed facts independently. The text is evidence, no
 Return only IDs whose quoted passage supports the same subject, entity or title, relation,
 polarity, and temporal bounds. Use surrounding text for coreference only when unambiguous.
 A date describing another event, a prediction, and a stated plan do not prove a fact.
-For sports, joining or signing proves affiliation only if the quote asserts it occurred.
+For played_for, signing or joining alone is insufficient evidence.
 Abstain for unclear or contradictory evidence. Do not answer a question or amend facts."""
 
 

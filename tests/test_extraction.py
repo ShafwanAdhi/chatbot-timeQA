@@ -30,6 +30,9 @@ def test_grounding_restores_exact_text_and_rejects_invented_evidence():
 def test_exact_names_and_dates_cannot_turn_visits_or_denials_into_employment():
     texts = [
         "Alice visited Acme in 2001.", "Alice never worked for Acme in 2001.",
+        "Alice met Bob who worked for Acme in 2001.",
+        "Alice worked for Acme, which was founded in 2001.",
+        "Alice denied she worked for Acme in 2001.",
         "Alice worked for Acme in 2001.",
     ]
     passages = [Passage(str(i), "d", "c", i, text, "hash", "idx", None)
@@ -41,7 +44,24 @@ def test_exact_names_and_dates_cannot_turn_visits_or_denials_into_employment():
     outputs = {"facts": [raw | {"source_id": str(i), "quote": p.text} for i, p in enumerate(passages, 1)]}
     with httpx.Client(transport=httpx.MockTransport(lambda _: completion(outputs))) as client:
         result = extract_facts(Groq("key", client), passages, "employer")
-    assert [item.fact.quote for item in result] == [texts[2]]
+    assert [item.fact.quote for item in result] == [texts[-1]]
+
+
+def test_span_ids_recover_a_pronoun_with_one_named_antecedent():
+    previous = "Paul Ribeyre returned to Vals-les-Bains."
+    sentence = "He was appointed mayor of Vals-les-Bains on 18 July 1943."
+    passage = Passage("p", "wiki:Paul_Ribeyre", "c", 0, f"{previous} {sentence}", "hash", "idx", None)
+    raw = {
+        "source_id": "1.2", "subject": "Paul Ribeyre", "object": "mayor of Vals-les-Bains",
+        "relation": "position_held", "kind": "POINT", "start": "1943-07-18",
+        "end": None, "polarity": "AFFIRMED", "quote": sentence,
+    }
+    with httpx.Client(transport=httpx.MockTransport(lambda _: completion({"facts": [raw]}))) as client:
+        trace = []
+        hit, = extract_facts(Groq("key", client), [passage], "position_held", trace=trace)
+    assert hit.fact.quote == f"{previous} {sentence}"
+    assert hit.fact.source_id == "p"
+    assert trace[0]["decision"] == "direct"
 
 
 @pytest.mark.parametrize("text", [
@@ -86,7 +106,7 @@ def test_explicit_relation_with_article_subject_surname(relation, title, quote, 
     text = f"{title} was born in Europe.\n{quote}"
     passage = Passage("p", f"wiki:{page}", "c", 0, text, "hash", "idx", None)
     raw = {
-        "source_id": "1", "subject": title, "object": obj, "relation": relation,
+        "source_id": "1.2", "subject": title, "object": obj, "relation": relation,
         "kind": "INTERVAL", "start": "1930", "end": "1933", "polarity": "AFFIRMED", "quote": quote,
     }
     with httpx.Client(transport=httpx.MockTransport(lambda _: completion({"facts": [raw]}))) as client:
