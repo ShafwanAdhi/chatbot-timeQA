@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass
 from typing import Literal
+from urllib.parse import unquote
 
 from pydantic import ValidationError, model_validator
 
@@ -14,11 +15,18 @@ RELATIONS = {
     "held_position": "position_held", "position": "position_held",
     "works_for": "employer", "worked_for": "employer", "employed_by": "employer",
     "team_played_for": "played_for", "married_to": "spouse",
+    "educated_at": "attended", "school_attended": "attended",
+    "member_of_sports_team": "played_for", "political_party": "member_of_party",
+    "party_member": "member_of_party", "owned_by": "owner", "owner_of": "owns",
 }
 RELATION_CUES = {
-    "position_held": r"held the position of|held|served as|worked as|became|was elected as|was appointed as|was",
-    "employer": r"worked for|works for|employed by",
-    "played_for": r"played for|plays for",
+    "position_held": r"held the position of|held|served as|worked as|became|was elected(?: as)?|was appointed(?: as)?|was",
+    "employer": r"worked for|works for|(?:was )?employed by|was an employee of",
+    "played_for": r"played(?: on loan)? for|plays for|was loaned to|signed for|signed with|played with",
+    "attended": r"attended|studied at|was educated at|graduated from|went to|interned at",
+    "member_of_party": r"was a member of|joined|belonged to",
+    "owner": r"was owned by|is owned by",
+    "owns": r"owned|owns",
     "spouse": r"married|was married to",
     "named_after": r"was named after|is named after",
     "located_in": r"was located in|is located in|was in|is in",
@@ -112,13 +120,18 @@ def _grounds_time(fact: TemporalFact, clause: str) -> bool:
     )
 
 
-def _grounds_fact(fact: TemporalFact, quote: str) -> bool:
+def _grounds_fact(fact: TemporalFact, quote: str, source: Passage) -> bool:
     subject, obj = normalize(fact.subject), normalize(fact.object)
     cue = RELATION_CUES.get(relation_key(fact.relation))
     if not subject or not obj or cue is None:
         return False
+    page = unquote(source.document_id.removeprefix("wiki:"))
+    article_name = normalize(re.sub(r"\s*\([^()]*\)$", "", page))
+    alias = ""
+    if subject == article_name and " " in subject:
+        alias = rf"|^{re.escape(subject.rsplit(' ', 1)[1])}"
     pattern = re.compile(
-        rf"(?<!\w){re.escape(subject)} (?P<qualifier>(?:\w+ ){{0,5}})"
+        rf"(?:(?<!\w){re.escape(subject)}{alias}) (?P<qualifier>(?:\w+ ){{0,5}})"
         rf"(?:{cue}) (?P<after>(?:(?:not|never|no|neither) )?)(?:the |a |an )?{re.escape(obj)}(?!\w)"
     )
     for clause in CLAUSE_BREAK.split(quote):
@@ -146,7 +159,7 @@ def extract_facts(groq: Groq, passages: list[Passage], relation: str) -> list[Gr
         if source is None:
             continue
         quote = _restore_quote(source.text, fact.quote)
-        if not quote or relation_key(fact.relation) != relation_key(relation) or not _grounds_fact(fact, quote):
+        if not quote or relation_key(fact.relation) != relation_key(relation) or not _grounds_fact(fact, quote, source):
             continue
         result.append(GroundedFact(fact.model_copy(update={"quote": quote}), source))
     return result

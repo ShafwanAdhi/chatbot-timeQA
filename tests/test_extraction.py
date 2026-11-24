@@ -70,3 +70,23 @@ def test_held_the_position_of_grounds_a_named_role():
     with httpx.Client(transport=httpx.MockTransport(lambda _: completion({"facts": [raw]}))) as client:
         hit, = extract_facts(Groq("key", client), [passage], "position_held")
     assert hit.fact.quote == text
+
+
+@pytest.mark.parametrize(("relation", "title", "quote", "obj"), [
+    ("attended", "May Edward Chinn", "Chinn studied at Columbia University from 1930 to 1933.",
+     "Columbia University"),
+    ("played_for", "Dani Abalo", "Abalo played on loan for Sivasspor from 1930 to 1933.", "Sivasspor"),
+    ("position_held", "Paul Ribeyre", "Ribeyre was appointed mayor of Vals-les-Bains from 1930 to 1933.",
+     "mayor of Vals-les-Bains"),
+])
+def test_explicit_relation_with_article_subject_surname(relation, title, quote, obj):
+    page = title.replace(" ", "_")
+    text = f"{title} was born in Europe.\n{quote}"
+    passage = Passage("p", f"wiki:{page}", "c", 0, text, "hash", "idx", None)
+    raw = {
+        "source_id": "p", "subject": title, "object": obj, "relation": relation,
+        "kind": "INTERVAL", "start": "1930", "end": "1933", "polarity": "AFFIRMED", "quote": quote,
+    }
+    with httpx.Client(transport=httpx.MockTransport(lambda _: completion({"facts": [raw]}))) as client:
+        hit, = extract_facts(Groq("key", client), [passage], relation)
+        assert hit.fact.quote == quote
