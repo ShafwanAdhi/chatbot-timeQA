@@ -1,0 +1,135 @@
+"""Reproducible sampled or full TimeQA evaluation with local diagnostics."""
+
+import argparse
+import json
+import os
+import re
+import string
+from collections import Counter
+from hashlib import sha256
+from pathlib import Path
+from subprocess import check_output
+from time import sleep
+
+from chronos.timeqa import REVISION, SOURCES, iter_rows, project_context, source_digest
+
+PUNCTUATION = str.maketrans("", "", string.punctuation)
+
+
+def normalize_answer(value: str) -> str:
+    return " ".join(re.sub(r"\b(a|an|the)\b", " ", value.lower().translate(PUNCTUATION)).split())
+
+
+def score(prediction: str | None, targets: tuple[str, ...]) -> tuple[int, float]:
+    if prediction is None or not targets:
+        empty_match = int(prediction is None and not targets)
+        return empty_match, float(empty_match)
+    pred = normalize_answer(prediction)
+    best = 0.0
+    exact = 0
+    for target in targets:
+        gold = normalize_answer(target)
+        exact |= int(pred == gold)
+        left, right = pred.split(), gold.split()
+        common = sum((Counter(left) & Counter(right)).values())
+        overlap = 2 * common / (len(left) + len(right)) if left or right else 1.0
+        best = max(best, overlap)
+    return exact, best
+
+
+def select_rows(raw_dir, source, limit, seed):
+    rows = iter_rows(raw_dir, source)
+    if limit is None:
+        return rows
+    # Rank identities only. Labels and passage content cannot affect membership.
+    return sorted(
+        rows, key=lambda row: sha256(f"{seed}:{row.split}:{row.level}:{row.idx}".encode()).digest()
+    )[:limit]
+
+
+def run(args):
+    import httpx
+
+    from chronos.embeddings import E5Encoder, MODEL, MODEL_REVISION
+    from chronos.extraction import EXTRACTION_PROMPT
+    from chronos.llm import DEFAULT_MODEL, QUERY_PROMPT, Groq, ProviderError
+    from chronos.pipeline import ask
+    from chronos.retrieval import HybridRetriever
+
+    if args.limit_per_level is not None and args.limit_per_level < 1:
+        raise ValueError("limit per level must be positive")
+    if not 1 <= args.top_k <= 30:
+        raise ValueError("top-k must be between 1 and 30")
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        raise ValueError("GROQ_API_KEY is required")
+    sources = [source for source in SOURCES if source.split == args.split]
+    hashes = {s.filename: source_digest(args.raw_dir / s.filename, s) for s in sources}
+    model = os.getenv("GROQ_MODEL", DEFAULT_MODEL)
+    metadata = {
+        "kind": "manifest", "revision": check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+        "dataset_revision": REVISION, "sources": hashes, "split": args.split, "seed": args.seed,
+        "limit_per_level": args.limit_per_level, "mode": "closed_context", "top_k": args.top_k,
+        "model": model, "embedding": MODEL, "embedding_revision": MODEL_REVISION,
+        "prompt_hash": sha256((QUERY_PROMPT + EXTRACTION_PROMPT).encode()).hexdigest(),
+    }
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    metrics = {"all": Counter(), "easy": Counter(), "hard": Counter()}
+    with args.output.open("x", encoding="utf-8") as output, httpx.Client(timeout=35) as client:
+        def write(row):
+            print(json.dumps(row), file=output, flush=True)
+
+        write(metadata)
+        groq = Groq(api_key, client, model)
+        retriever = HybridRetriever(E5Encoder())
+        for source in sources:
+            for row in select_rows(args.raw_dir, source, args.limit_per_level, args.seed):
+                answer, error = None, None
+                for retry in range(2):
+                    trace = {}
+                    try:
+                        answer = ask(retriever, groq, row.question, args.top_k,
+                                     source=project_context(row), trace=trace)
+                    except ProviderError as exc:
+                        error = exc.code
+                        if error == "GROQ_RATE_LIMIT" and retry == 0:
+                            sleep(35)
+                            continue
+                    else:
+                        error = None
+                    break
+                answers = answer.answers if answer else []
+                prediction = answers[0] if answers else None
+                em, f1 = score(prediction, row.targets) if not error else (0, 0.0)
+                passages = trace.pop("passages", [])
+                answer_in_passages = any(
+                    (gold := normalize_answer(target)) and
+                    any(f" {gold} " in f" {normalize_answer(passage)} " for passage in passages)
+                    for target in row.targets
+                )
+                write({
+                    "kind": "result", "id": row.key, "question": row.question, "targets": row.targets,
+                    "answers": answers, "em": em, "f1": f1, "error": error,
+                    "answer_in_passages": answer_in_passages, **trace,
+                })
+                for bucket in (metrics["all"], metrics[row.level]):
+                    bucket.update(dict(rows=1, em=em, f1=f1, provider_errors=int(error is not None),
+                                       abstentions=int(not answers and not error)))
+                print(row.level, metrics[row.level]["rows"], f"EM={em}", error or "", flush=True)
+        summary = {
+            group: {**counts, "em": counts["em"] / max(1, counts["rows"]),
+                    "f1": counts["f1"] / max(1, counts["rows"])}
+            for group, counts in metrics.items()
+        }
+        write({"kind": "summary", **summary})
+        print(json.dumps(summary, indent=2), flush=True)
+
+
+def configure(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--split", choices=("train", "dev", "test"), default="dev")
+    parser.add_argument("--limit-per-level", type=int)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--top-k", type=int, default=5)
+    parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
+    parser.add_argument("--output", type=Path, required=True)
+    parser.set_defaults(run=run)

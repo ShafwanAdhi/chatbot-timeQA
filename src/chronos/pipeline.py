@@ -30,15 +30,21 @@ class Answer(BaseModel):
 
 def ask(
     retriever: HybridRetriever, groq: Groq, question: str, top_k: int = 5,
-    *, source: SourceContext | None = None,
+    *, source: SourceContext | None = None, trace: dict | None = None,
 ) -> Answer:
     mode = "closed_context" if source is not None else "corpus_rag"
     query = parse_query(groq, question)
+    if trace is not None:
+        trace["query"] = query.model_dump()
     if query.operator in ("UNSPECIFIED", "BETWEEN_EVENTS"):
         return Answer(status="INSUFFICIENT_EVIDENCE", answer=None, answers=[],
                       retrieval_mode=mode, evidence=[], conflicts=[])
     hits = retriever.retrieve(question, top_k, source=source)
+    if trace is not None:
+        trace["passages"] = [hit.passage.text for hit in hits]
     facts = extract_facts(groq, [hit.passage for hit in hits], query.relation) if hits else []
+    if trace is not None:
+        trace["facts"] = [item.fact.model_dump() for item in facts]
     result = reason(query, facts)
     labels = {normalize(answer): answer for answer in result.answers}
     evidence = {

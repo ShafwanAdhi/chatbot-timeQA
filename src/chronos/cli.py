@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
+from chronos.benchmark import configure
 from chronos.timeqa import SOURCES, SPLITS, fetch_dataset, inspect_dataset
 
 
@@ -40,6 +41,7 @@ def _index(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="chronos")
     command = parser.add_subparsers(dest="command", required=True)
+    configure(command.add_parser("benchmark"))
     data = command.add_parser("data").add_subparsers(dest="action", required=True)
     for action in ("fetch", "inspect"):
         sub = data.add_parser(action)
