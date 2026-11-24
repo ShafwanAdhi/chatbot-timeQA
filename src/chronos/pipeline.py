@@ -62,13 +62,18 @@ def ask(
     facts.sort(key=priority)
     result = reason(query, facts)
     existing = {normalize(obj) for obj in result.answers}
+    relevant = [item for item in candidates
+                if normalize(item.fact.subject) == normalize(query.subject)]
+    prospective = existing | {
+        normalize(item.fact.object) for item in relevant
+        if item.fact.polarity == "AFFIRMED" and classify(query, item.fact) == "MATCH"
+    }
     review = [
-        item for item in candidates
-        if normalize(item.fact.subject) == normalize(query.subject)
-        and (
+        item for item in relevant
+        if (
             (item.fact.polarity == "AFFIRMED" and normalize(item.fact.object) not in existing
              and classify(query, item.fact) == "MATCH")
-            or (item.fact.polarity == "NEGATED" and normalize(item.fact.object) in existing
+            or (item.fact.polarity == "NEGATED" and normalize(item.fact.object) in prospective
                 and classify(query, item.fact) != "MISMATCH")
         )
     ]

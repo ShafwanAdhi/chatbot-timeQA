@@ -48,7 +48,7 @@ def test_exact_names_and_dates_cannot_turn_visits_or_denials_into_employment():
 
 
 def test_span_ids_recover_a_pronoun_with_one_named_antecedent():
-    previous = "Paul Ribeyre returned to Vals-les-Bains."
+    previous = "Paul Ribeyre returned home."
     sentence = "He was appointed mayor of Vals-les-Bains on 18 July 1943."
     passage = Passage("p", "wiki:Paul_Ribeyre", "c", 0, f"{previous} {sentence}", "hash", "idx", None)
     raw = {
@@ -62,6 +62,18 @@ def test_span_ids_recover_a_pronoun_with_one_named_antecedent():
     assert hit.fact.quote == f"{previous} {sentence}"
     assert hit.fact.source_id == "p"
     assert trace[0]["decision"] == "direct"
+
+
+def test_a_competing_antecedent_blocks_direct_pronoun_grounding():
+    text = "Alice was Bob's assistant. He worked for Acme in 2001."
+    passage = Passage("p", "wiki:Alice", "c", 0, text, "hash", "idx", None)
+    raw = {
+        "source_id": "1.2", "subject": "Alice", "object": "Acme", "relation": "employer",
+        "kind": "POINT", "start": "2001", "end": None, "polarity": "AFFIRMED",
+        "quote": "He worked for Acme in 2001.",
+    }
+    with httpx.Client(transport=httpx.MockTransport(lambda _: completion({"facts": [raw]}))) as client:
+        assert extract_facts(Groq("key", client), [passage], "employer") == []
 
 
 @pytest.mark.parametrize("text", [

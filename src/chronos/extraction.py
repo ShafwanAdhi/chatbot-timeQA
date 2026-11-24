@@ -225,7 +225,7 @@ def extract_facts(
         antecedent = bool(name and re.match(r"^(?:he|she|they)\b", quote, re.I)
                           and normalize(previous).startswith(name + " ")
                           and not re.search(r"[,;]|\b(?:and|with|by)\b", previous, re.I)
-                          and not re.search(r"\b(?:met|visited|married|told|joined|saw)\b|\b[A-Z]\w+\s+[A-Z]\w+\b",
+                          and not re.search(r"\b(?:met|visited|married|told|joined|saw)\b|\b[A-Z][\w-]*",
                                             previous[len(fact.subject):]))
         if INDIRECT.search(quote) or (relation_key(relation) == "played_for" and
                                      re.search(r"\b(?:signed|contract)\b", quote, re.I)
