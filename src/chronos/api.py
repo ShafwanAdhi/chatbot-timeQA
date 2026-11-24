@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import Field
 
 from chronos.artifacts import load_index
@@ -57,6 +57,10 @@ def create_app(
             yield
 
     app = FastAPI(title="CHRONOS", lifespan=lifespan)
+
+    @app.get("/", include_in_schema=False)
+    def home():
+        return FileResponse(Path(__file__).with_name("index.html"), media_type="text/html")
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(_request, _exc):

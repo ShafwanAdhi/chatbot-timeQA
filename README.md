@@ -34,6 +34,8 @@ $env:CHRONOS_INDEX_DIR = 'artifacts/<generation>'
 uv run --locked uvicorn chronos.api:app_from_env --factory --host 127.0.0.1
 ```
 
+Open http://127.0.0.1:8000 to ask a question and see the answer with its source quotes.
+
 For a local `.env`, add `--env-file .env` to `uv run`. From another terminal:
 
 ```powershell

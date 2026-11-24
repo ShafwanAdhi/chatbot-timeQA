@@ -95,6 +95,10 @@ async def test_server_reports_missing_dependencies(tmp_path):
     async with app.router.lifespan_context(app), httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test",
     ) as client:
+        page = await client.get("/")
+        assert page.status_code == 200
+        assert page.headers["content-type"].startswith("text/html")
+        assert '<label for="question">' in page.text
         health = await client.get("/health")
         assert health.status_code == 503
         assert health.json()["components"]["index"] == "unavailable"
