@@ -27,7 +27,7 @@ class Groq:
 
     def structured(
         self, schema: type[T], instruction: str, payload: dict,
-        *, check: Callable[[T], None] | None = None,
+        *, check: Callable[[T], None] | None = None, max_completion_tokens: int = 512,
     ) -> T:
         messages = [
             {"role": "system", "content": instruction},
@@ -45,6 +45,7 @@ class Groq:
                     headers={"Authorization": f"Bearer {self.api_key}"},
                     json={
                         "model": self.model, "temperature": 0, "messages": messages, **model_options,
+                        "max_completion_tokens": max_completion_tokens,
                         "response_format": {"type": "json_schema", "json_schema": {
                             "name": schema.__name__, "strict": True, "schema": schema.model_json_schema(),
                         }},

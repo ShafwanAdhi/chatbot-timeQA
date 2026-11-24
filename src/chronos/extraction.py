@@ -164,7 +164,7 @@ def extract_facts(
         "subject": subject,
         "requested_window": window,
         "passages": [{"source_id": key, "text": passage.text} for key, passage in sources.items()],
-    })
+    }, max_completion_tokens=2048)
     result = []
     for candidate in batch.facts:
         try:
