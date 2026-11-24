@@ -68,13 +68,14 @@ def ask(
         normalize(item.fact.object) for item in relevant
         if item.fact.polarity == "AFFIRMED" and classify(query, item.fact) == "MATCH"
     }
+    overlap_query = query.model_copy(update={"coverage": "ANY"})
     review = [
         item for item in relevant
         if (
             (item.fact.polarity == "AFFIRMED" and normalize(item.fact.object) not in existing
              and classify(query, item.fact) == "MATCH")
             or (item.fact.polarity == "NEGATED" and normalize(item.fact.object) in prospective
-                and classify(query, item.fact) != "MISMATCH")
+                and classify(overlap_query, item.fact) != "MISMATCH")
         )
     ]
     if review:
