@@ -50,6 +50,8 @@ def ask(
     if trace is not None:
         trace["direct_fact_count"] = len(facts)
         trace["review_candidate_count"] = len(candidates)
+    ranks = {hit.passage.passage_id: rank for rank, hit in enumerate(hits)}
+    facts.sort(key=lambda item: ranks[item.passage.passage_id])
     result = reason(query, facts)
     if not result.answers or any(item.fact.polarity == "NEGATED" for item in candidates):
         review = [
@@ -58,6 +60,7 @@ def ask(
             and classify(query, item.fact) != "MISMATCH"
         ]
         facts.extend(review_facts(groq, review))
+        facts.sort(key=lambda item: ranks[item.passage.passage_id])
         result = reason(query, facts)
     if trace is not None:
         trace["facts"] = [item.fact.model_dump() for item in facts]

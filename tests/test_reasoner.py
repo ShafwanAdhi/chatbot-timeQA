@@ -54,3 +54,8 @@ def test_disjoint_claims_in_the_same_query_year_do_not_conflict():
         "1967-12-31", None, kind="POINT", polarity="NEGATED", source="p2",
     ))]
     assert reason(query(), facts).answers == ["Chief of Staff"]
+
+
+def test_answer_order_follows_evidence_rank_instead_of_spelling():
+    facts = [grounded(fact(object="Treasurer")), grounded(fact(object="Advisor", source="p2"))]
+    assert reason(query(), facts).answers == ["Treasurer", "Advisor"]

@@ -76,8 +76,7 @@ def reason(query: TemporalQuery, facts: list[GroundedFact]) -> Reasoned:
 
     answers, evidence, conflicts = [], [], []
     lo, hi = window
-    for key, candidates in sorted(positive.items()):
-        candidates.sort(key=lambda item: (item.fact.source_id, item.fact.quote, item.fact.object))
+    for key, candidates in positive.items():
         answer = candidates[0].fact.object
         kept = []
         disputed = False
