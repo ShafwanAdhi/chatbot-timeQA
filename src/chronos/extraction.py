@@ -99,12 +99,16 @@ Return no facts if the passages lack supporting evidence."""
 
 
 def _restore_quote(text: str, quote: str) -> str | None:
-    words = quote.split()
-    if not words:
+    tokens = re.findall(r"\w+|[^\w\s]", quote)
+    if not tokens:
         return None
     if quote in text:
         return quote
-    match = re.search(r"\s+".join(map(re.escape, words)), text)
+    parts = [re.escape(tokens[0])]
+    for left, right in zip(tokens, tokens[1:]):
+        gap = r"\s+" if re.match(r"\w", left) and re.match(r"\w", right) else r"\s*"
+        parts.extend((gap, re.escape(right)))
+    match = re.search(r"(?<!\w)" + "".join(parts) + r"(?!\w)", text)
     return match.group() if match else None
 
 

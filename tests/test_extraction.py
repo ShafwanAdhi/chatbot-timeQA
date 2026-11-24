@@ -107,3 +107,17 @@ def test_review_preserves_quote_and_cannot_reinstate_missing_dates():
         assert extract_facts(groq, [passage], "employer", review=candidates) == []
         hit, = review_facts(groq, candidates)
         assert hit.fact.quote == quote and hit.fact.start == "2001"
+
+
+def test_quote_restores_punctuation_spacing_without_accepting_changed_words():
+    text = "Alice served as MP ( North ) from 2001 - 2005 ."
+    passage = Passage("p", "d", "c", 0, text, "hash", "idx", None)
+    raw = {
+        "source_id": "p", "subject": "Alice", "object": "MP (North)", "relation": "position_held",
+        "kind": "INTERVAL", "start": "2001", "end": "2005", "polarity": "AFFIRMED",
+        "quote": "Alice served as MP (North) from 2001-2005.",
+    }
+    outputs = {"facts": [raw, raw | {"quote": raw["quote"].replace("North", "South")}]}
+    with httpx.Client(transport=httpx.MockTransport(lambda _: completion(outputs))) as client:
+        hit, = extract_facts(Groq("key", client), [passage], "position_held")
+        assert hit.fact.quote == text
