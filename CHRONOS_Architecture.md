@@ -48,7 +48,7 @@ Traditional retrieval-based question answering retrieves semantically relevant p
 - Public dataset mirror: <https://huggingface.co/datasets/hugosousa/TimeQA>
 - Research paper: linked from the official repository, NeurIPS 2021.
 - Approximate QA count in public mirror: **41,172 records**, with the original **train / dev / test** split.
-- Main QA record fields: `question`, `context`, `targets`, `idx`, `level`.
+- Official release files contain JSON Lines. The two train files are gzip-compressed. The loader derives `split` and `level` from filenames and identifies a QA row by `(split, level, idx)`.
 
 | Field | Type | Meaning | CHRONOS usage |
 |---|---|---|---|
@@ -181,11 +181,11 @@ flowchart TD
 | Layer | Selected MVP technology | Notes |
 |---|---|---|
 | Runtime | Python 3.11+ | Pin and lock dependencies |
-| Data processing | `datasets`, `pandas`, `orjson` | JSON loading, EDA, transformations |
+| Data processing | Python standard library | Streaming JSON Lines, gzip, EDA, transformations |
 | Embeddings | `intfloat/multilingual-e5-base` via `sentence-transformers` | 768-D vectors, same model offline/online |
 | Vector search | `faiss-cpu` | Start with exact `IndexFlatIP` + normalized embeddings |
-| Lexical search | `rank-bm25` | Sparse/keyword retrieval |
-| Passage store | SQLite | Plain text, source and ID metadata only |
+| Lexical search | SQLite FTS5 BM25 | Same tokenizer for per-context and global search |
+| Passage store | SQLite | Exact source text, provenance, shared ordinal, and FTS5 index |
 | Rank fusion | Custom Python RRF | Initial `k=60` |
 | LLM access | Adapter layer (configurable OpenAI-compatible endpoint or local service) | Avoid vendor lock-in |
 | JSON validation | Pydantic v2 | Strict types, retry on schema failure |
@@ -222,7 +222,7 @@ Using normalized embeddings with FAISS `IndexFlatIP` produces cosine-similarity 
 
 ### 5.1 Passage Store
 
-The Passage Store is **not a temporal metadata filter**. It is a lookup of exact passage text, source, and stable IDs after ranking. The BM25 and FAISS indices can be separate persisted files pointing to this shared store.
+The Passage Store looks up exact passage text, source, and stable IDs after ranking. SQLite persists the FTS5 BM25 index alongside passage text. FAISS rows and FTS5 row IDs use the same passage ordinals. Each immutable build publishes the SQLite file, FAISS file, ordinal map, and manifest together.
 
 Minimum SQLite schema:
 
@@ -243,7 +243,7 @@ CREATE INDEX idx_passages_document_id ON passages(document_id);
 ### 5.2 Sparse retrieval (BM25)
 
 - Index the same passages as the dense retriever.
-- Use consistent tokenization for queries and passages (lowercasing, word tokenization; keep years and names intact).
+- Use FTS5's `unicode61 remove_diacritics 0` tokenizer. Search for literal query terms with OR and break BM25 ties by passage ID.
 - Return `[{ passage_id, bm25_score, bm25_rank }]`.
 
 ### 5.3 Dense retrieval (FAISS)
