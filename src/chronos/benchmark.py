@@ -10,7 +10,7 @@ from hashlib import sha256
 from heapq import nsmallest
 from pathlib import Path
 from subprocess import check_output
-from time import sleep
+from time import monotonic, sleep
 
 from chronos.temporal import Structured
 from chronos.timeqa import REVISION, SOURCES, iter_rows, project_context, source_digest
@@ -109,7 +109,24 @@ def run(args):
                 count(row["id"][1], row["em"], row["f1"], row["error"], row["answers"])
 
     mode = "a" if args.resume else "x"
-    with args.output.open(mode, encoding="utf-8") as output, httpx.Client(timeout=35) as client:
+    usage = Counter()
+
+    def count_provider(response):
+        usage["calls"] += 1
+        if not response.is_success:
+            usage["http_errors"] += 1
+            return
+        try:
+            response.read()
+            tokens = response.json().get("usage", {}).get("total_tokens", 0)
+            if isinstance(tokens, int):
+                usage["tokens"] += tokens
+        except ValueError:
+            pass
+
+    with args.output.open(mode, encoding="utf-8") as output, httpx.Client(
+        timeout=35, event_hooks={"response": [count_provider]},
+    ) as client:
         def write(row):
             print(json.dumps(row), file=output, flush=True)
 
@@ -121,6 +138,8 @@ def run(args):
             for row in select_rows(args.raw_dir, source, args.limit_per_level, args.seed):
                 if row.key in completed:
                     continue
+                usage.clear()
+                started = monotonic()
                 answers, error = [], None
                 for retry in range(2):
                     trace = {}
@@ -155,7 +174,8 @@ def run(args):
                 write({
                     "kind": "result", "id": row.key, "question": row.question, "targets": row.targets,
                     "answers": answers, "em": em, "f1": f1, "error": error,
-                    "answer_in_passages": answer_in_passages, **trace,
+                    "answer_in_passages": answer_in_passages, "provider": dict(usage),
+                    "elapsed_seconds": round(monotonic() - started, 3), **trace,
                 })
                 count(row.level, em, f1, error, answers)
                 print(row.level, metrics[row.level]["rows"], f"EM={em}", error or "", flush=True)

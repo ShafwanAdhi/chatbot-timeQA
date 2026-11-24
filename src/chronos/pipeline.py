@@ -46,6 +46,9 @@ def ask(
     facts = extract_facts(
         groq, [hit.passage for hit in hits], query.relation, subject=query.subject, review=candidates,
     ) if hits else []
+    if trace is not None:
+        trace["direct_fact_count"] = len(facts)
+        trace["review_candidate_count"] = len(candidates)
     result = reason(query, facts)
     if not result.answers or any(item.fact.polarity == "NEGATED" for item in candidates):
         review = [
