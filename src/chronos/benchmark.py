@@ -43,6 +43,27 @@ def ranked_passage_hash(ids: list[str]) -> str:
     return sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest()
 
 
+def paired_scores(reference: list[dict], candidate: list[dict]) -> dict:
+    left = {tuple(row["id"]): row for row in reference}
+    right = {tuple(row["id"]): row for row in candidate}
+    if len(left) != len(reference) or len(right) != len(candidate) or left.keys() != right.keys():
+        raise ValueError("paired reports require identical, unique case IDs")
+    pairs = [(row, right[key]) for key, row in left.items()]
+    if any(a["passage_hash"] != b["passage_hash"] for a, b in pairs):
+        raise ValueError("paired reports require identical ranked passages")
+    result = {}
+    for level in ("all", "easy", "hard"):
+        group = [(a, b) for a, b in pairs if level == "all" or a["id"][1] == level]
+        scored = [(a, b) for a, b in group if a["error"] is None and b["error"] is None]
+        result[level] = {"paired": len(scored), "excluded_provider_errors": len(group) - len(scored)}
+        for i, name in enumerate(("reference", "candidate")):
+            for metric in ("em", "f1"):
+                result[level][f"{name}_{metric}"] = (
+                    sum(pair[i][metric] for pair in scored) / len(scored) if scored else None
+                )
+    return result
+
+
 def score(prediction: str | None, targets: tuple[str, ...]) -> tuple[int, float]:
     if prediction is None or not targets:
         empty_match = int(prediction is None and not targets)
@@ -241,6 +262,21 @@ def run(args):
         }
         write({"kind": "summary", **summary})
         print(json.dumps(summary, indent=2), flush=True)
+    if args.compare_to:
+        def results(path):
+            with path.open(encoding="utf-8") as report:
+                manifest = json.loads(next(report, "{}"))
+                rows = [json.loads(line) for line in report]
+            if not rows or rows[-1]["kind"] != "summary":
+                raise ValueError("pairing requires completed reports")
+            return manifest, rows[:-1]
+
+        reference_manifest, reference = results(args.compare_to)
+        _, candidate = results(args.output)
+        for field in ("dataset_revision", "sources", "split", "mode", "model", "embedding_revision", "top_k"):
+            if reference_manifest.get(field) != metadata[field]:
+                raise ValueError(f"paired reports disagree on {field}")
+        print(json.dumps({"kind": "paired", **paired_scores(reference, candidate)}, indent=2), flush=True)
 
 
 def configure(parser: argparse.ArgumentParser) -> None:
@@ -253,6 +289,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--compare-to", type=Path, help="Compare with a completed compatible report")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--cases", type=Path, help="Replay case IDs from an existing JSONL report")
     selection.add_argument("--exclude-pages-from", type=Path, help="Exclude pages from an existing JSONL report")

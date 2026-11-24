@@ -1,4 +1,4 @@
-from chronos.benchmark import quota_wait_seconds, ranked_passage_hash, score
+from chronos.benchmark import paired_scores, quota_wait_seconds, ranked_passage_hash, score
 
 
 def test_timeqa_scoring_uses_best_reference_and_empty_answer():
@@ -18,3 +18,14 @@ def test_quota_wait_preserves_provider_retry_after():
 def test_passage_fingerprint_detects_order_changes():
     assert ranked_passage_hash(["a", "b"]) != ranked_passage_hash(["b", "a"])
     assert ranked_passage_hash(["ab", "c"]) != ranked_passage_hash(["a", "bc"])
+
+
+def test_paired_scores_exclude_provider_failure_from_both_methods():
+    def row(idx, em, error=None):
+        return dict(id=["dev", "easy", idx], passage_hash="same", em=em, f1=float(em), error=error)
+
+    report = paired_scores([row("1", 1), row("2", 1)], [row("1", 0), row("2", 0, "TIMEOUT")])
+    assert report["all"] == {
+        "paired": 1, "excluded_provider_errors": 1, "reference_em": 1.0, "candidate_em": 0.0,
+        "reference_f1": 1.0, "candidate_f1": 0.0,
+    }
