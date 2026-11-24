@@ -23,7 +23,7 @@ class FixtureEncoder:
 
 @pytest.fixture(autouse=True)
 def fixture_encoder(monkeypatch):
-    monkeypatch.setattr("chronos.artifacts.E5Encoder", lambda batch_size: FixtureEncoder())
+    monkeypatch.setattr("chronos.artifacts.E5Encoder", lambda batch_size, device="cpu": FixtureEncoder())
 
 
 def corpus(tmp_path):
@@ -56,7 +56,7 @@ def test_reloads_both_indexes_with_exact_ids_and_no_labels(tmp_path, monkeypatch
     for path in folder.iterdir():
         assert b"SECRET_" not in path.read_bytes()
 
-    def unexpected_encoder(batch_size):
+    def unexpected_encoder(batch_size, device):
         pytest.fail("reuse should not load the encoder")
 
     monkeypatch.setattr("chronos.artifacts.E5Encoder", unexpected_encoder)
@@ -85,7 +85,7 @@ def test_interrupted_build_preserves_previous_generation(tmp_path, monkeypatch):
         def encode_passages(self, texts):
             raise KeyboardInterrupt
 
-    monkeypatch.setattr("chronos.artifacts.E5Encoder", lambda batch_size: InterruptedEncoder())
+    monkeypatch.setattr("chronos.artifacts.E5Encoder", lambda batch_size, device: InterruptedEncoder())
     with pytest.raises(KeyboardInterrupt):
         build_index(tmp_path, root, sources)
     assert list(root.iterdir()) == [previous]
@@ -113,3 +113,14 @@ def test_loader_rejects_a_different_embedding_checkpoint(tmp_path):
     path.write_text(json.dumps(report))
     with pytest.raises(ValueError, match="embedding contract"):
         verify_index(folder)
+
+
+def test_accelerated_build_has_separate_generation_and_precision(tmp_path):
+    root = tmp_path / "artifacts"
+    sources = corpus(tmp_path)
+    cpu = build_index(tmp_path, root, sources)
+    gpu = build_index(tmp_path, root, sources, device="cuda")
+    assert gpu != cpu
+    embedding = verify_index(gpu)["config"]["embedding"]
+    assert embedding["device"] == "cuda"
+    assert embedding["compute_dtype"] == "float16"

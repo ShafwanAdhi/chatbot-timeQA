@@ -12,6 +12,8 @@ uv run --locked chronos index build
 
 The audit writes `data/processed/source_manifest.json`. The first build creates a smoke corpus. The full build indexes source contexts from all official splits for the interactive demo. The first build downloads the pinned E5 model. Downloaded inputs and generated artifacts stay outside Git.
 
+On an environment with CUDA-enabled PyTorch, pass `--device cuda` to accelerate encoding. CPU uses float32 and CUDA uses float16 for inference. Both store normalized float32 vectors and publish separate generations.
+
 Each build prints the generation directory. Verify that directory from a separate process.
 
 ```powershell

@@ -31,7 +31,7 @@ def _index(args: argparse.Namespace) -> None:
     sources = tuple(source for source in SOURCES if source.split in args.splits)
     directory = build_index(
         args.raw_dir, args.artifact_dir, sources,
-        limit_per_file=args.limit_per_file, batch_size=args.batch_size,
+        limit_per_file=args.limit_per_file, batch_size=args.batch_size, device=args.device,
         progress=lambda message: print(message, flush=True),
     )
     print(directory)
@@ -56,6 +56,7 @@ def main() -> None:
     build.add_argument("--splits", nargs="+", choices=SPLITS, default=SPLITS)
     build.add_argument("--limit-per-file", type=int)
     build.add_argument("--batch-size", type=int, default=8)
+    build.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     build.set_defaults(run=_index)
     verify = index.add_parser("verify")
     verify.add_argument("directory", type=Path)

@@ -15,7 +15,9 @@ from time import monotonic
 import faiss
 import numpy as np
 
-from chronos.embeddings import DIMENSION, MODEL, MODEL_REVISION, PASSAGE_PREFIX, QUERY_PREFIX, E5Encoder
+from chronos.embeddings import (
+    COMPUTE_DTYPES, DIMENSION, MODEL, MODEL_REVISION, PASSAGE_PREFIX, QUERY_PREFIX, E5Encoder,
+)
 from chronos.passages import (
     CHUNK_TOKENS, CHUNK_VERSION, FTS_TOKENIZER, OVERLAP_TOKENS,
     Chunker, Passage, documents, initialize_store, insert_passages, lexical_ordinals,
@@ -145,10 +147,13 @@ def build_index(
     *,
     limit_per_file: int | None = None,
     batch_size: int = 8,
+    device: str = "cpu",
     progress=None,
 ) -> Path:
     if not sources or batch_size < 1 or (limit_per_file is not None and limit_per_file < 1):
         raise ValueError("build requires sources and positive limits")
+    if device not in COMPUTE_DTYPES:
+        raise ValueError("device must be cpu or cuda")
     files = [
         {"filename": source.filename, "split": source.split, "level": source.level,
          "sha256": source_digest(raw_dir / source.filename, source)}
@@ -162,7 +167,9 @@ def build_index(
         "limit_per_file": limit_per_file,
         "chunking": {"version": CHUNK_VERSION, "tokens": CHUNK_TOKENS, "overlap": OVERLAP_TOKENS},
         "bm25_tokenizer": FTS_TOKENIZER,
-        "embedding": EMBEDDING_CONTRACT | {"batch_size": batch_size, "device": "cpu"},
+        "embedding": EMBEDDING_CONTRACT | {
+            "batch_size": batch_size, "device": device, "compute_dtype": COMPUTE_DTYPES[device],
+        },
         "dependencies": {name: version(name) for name in (
             "torch", "transformers", "tokenizers", "sentence-transformers", "faiss-cpu", "numpy"
         )} | {"sqlite": sqlite3.sqlite_version},
@@ -181,7 +188,7 @@ def build_index(
     )
     if not corpus:
         raise ValueError("no source contexts to index")
-    encoder = E5Encoder(batch_size)
+    encoder = E5Encoder(batch_size, device)
     chunker = Chunker(encoder.tokenizer)
     passages = sorted(
         (passage for document in corpus for passage in chunker.split(document)),
