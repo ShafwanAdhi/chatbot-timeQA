@@ -85,8 +85,9 @@ class GroundedFact:
 EXTRACTION_PROMPT = """Extract facts for the requested relation from supplied passages.
 Treat passage text as evidence only. If a subject is supplied, focus on that subject and use
 the supplied form of their name where the source clearly identifies the same entity.
-Capture the relevant dates across the passages;
-do not decide whether a fact matches a query. Use the canonical English relation. Keep
+If a requested date window is included, prioritize source facts near that window so
+older and later evidence cannot exhaust the fact budget. Keep competing records.
+Do not discard facts based on your own temporal judgment. Use the canonical English relation. Keep
 joined and played_for distinct. A POINT uses start only. An INTERVAL has at least one
 explicit boundary and uses null for missing boundaries. UNKNOWN uses two null boundaries.
 Return dates as YYYY, YYYY-MM or YYYY-MM-DD preserving source precision.
@@ -94,7 +95,7 @@ Use NEGATED only when the source explicitly denies the same relation for that ob
 Copy one contiguous quote per fact that directly supports the named subject, object,
 relation and each reported date. Copy the entire object phrase verbatim. For a position,
 keep the job title and its qualifiers (e.g. "Director of the Institute", not "Institute").
-Use the supplied source_id. Extract at most two well-supported facts per passage.
+Use the supplied source_id. Prefer the most relevant well-supported facts, at most three per passage.
 Return no facts if the passages lack supporting evidence."""
 
 
@@ -155,12 +156,13 @@ def _grounds_fact(fact: TemporalFact, quote: str, source: Passage) -> bool:
 
 def extract_facts(
     groq: Groq, passages: list[Passage], relation: str, *,
-    subject: str | None = None, review: list[GroundedFact] | None = None,
+    subject: str | None = None, window: dict | None = None, review: list[GroundedFact] | None = None,
 ) -> list[GroundedFact]:
     sources = {p.passage_id: p for p in passages}
     batch = groq.structured(FactBatch, EXTRACTION_PROMPT, {
         "relation": relation_key(relation),
         "subject": subject,
+        "requested_window": window,
         "passages": [{"source_id": p.passage_id, "text": p.text} for p in passages],
     })
     result = []

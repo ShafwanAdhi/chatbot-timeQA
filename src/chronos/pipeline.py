@@ -44,7 +44,8 @@ def ask(
         trace["passages"] = [hit.passage.text for hit in hits]
     candidates = []
     facts = extract_facts(
-        groq, [hit.passage for hit in hits], query.relation, subject=query.subject, review=candidates,
+        groq, [hit.passage for hit in hits], query.relation, subject=query.subject,
+        window=query.model_dump(include={"operator", "start", "end"}), review=candidates,
     ) if hits else []
     if trace is not None:
         trace["direct_fact_count"] = len(facts)
