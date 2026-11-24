@@ -7,6 +7,7 @@ import re
 import string
 from collections import Counter
 from hashlib import sha256
+from heapq import nsmallest
 from pathlib import Path
 from subprocess import check_output
 from time import sleep
@@ -42,9 +43,9 @@ def select_rows(raw_dir, source, limit, seed):
     if limit is None:
         return rows
     # Rank identities only. Labels and passage content cannot affect membership.
-    return sorted(
-        rows, key=lambda row: sha256(f"{seed}:{row.split}:{row.level}:{row.idx}".encode()).digest()
-    )[:limit]
+    return nsmallest(
+        limit, rows, key=lambda row: sha256(f"{seed}:{row.split}:{row.level}:{row.idx}".encode()).digest()
+    )
 
 
 def run(args):
@@ -75,15 +76,37 @@ def run(args):
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     metrics = {"all": Counter(), "easy": Counter(), "hard": Counter()}
-    with args.output.open("x", encoding="utf-8") as output, httpx.Client(timeout=35) as client:
+    completed = set()
+
+    def count(level, em, f1, error, answers):
+        for bucket in (metrics["all"], metrics[level]):
+            bucket.update(dict(rows=1, em=em, f1=f1, provider_errors=int(error is not None),
+                               abstentions=int(not answers and not error)))
+
+    if args.resume:
+        with args.output.open(encoding="utf-8") as partial:
+            if json.loads(next(partial, "{}")) != metadata:
+                raise ValueError("resume requires the original benchmark manifest")
+            for line in partial:
+                row = json.loads(line)
+                if row["kind"] != "result" or tuple(row["id"]) in completed:
+                    raise ValueError("resume requires a partial report with unique results")
+                completed.add(tuple(row["id"]))
+                count(row["id"][1], row["em"], row["f1"], row["error"], row["answers"])
+
+    mode = "a" if args.resume else "x"
+    with args.output.open(mode, encoding="utf-8") as output, httpx.Client(timeout=35) as client:
         def write(row):
             print(json.dumps(row), file=output, flush=True)
 
-        write(metadata)
+        if not args.resume:
+            write(metadata)
         groq = Groq(api_key, client, model)
         retriever = HybridRetriever(E5Encoder())
         for source in sources:
             for row in select_rows(args.raw_dir, source, args.limit_per_level, args.seed):
+                if row.key in completed:
+                    continue
                 answer, error = None, None
                 for retry in range(2):
                     trace = {}
@@ -112,9 +135,7 @@ def run(args):
                     "answers": answers, "em": em, "f1": f1, "error": error,
                     "answer_in_passages": answer_in_passages, **trace,
                 })
-                for bucket in (metrics["all"], metrics[row.level]):
-                    bucket.update(dict(rows=1, em=em, f1=f1, provider_errors=int(error is not None),
-                                       abstentions=int(not answers and not error)))
+                count(row.level, em, f1, error, answers)
                 print(row.level, metrics[row.level]["rows"], f"EM={em}", error or "", flush=True)
         summary = {
             group: {**counts, "em": counts["em"] / max(1, counts["rows"]),
@@ -132,4 +153,5 @@ def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--resume", action="store_true")
     parser.set_defaults(run=run)
