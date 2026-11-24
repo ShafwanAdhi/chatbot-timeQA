@@ -82,6 +82,7 @@ class GroundedFact:
     fact: TemporalFact
     passage: Passage
     direct: bool = True
+    review_context: str = ""
 
 
 EXTRACTION_PROMPT = """Extract facts for the requested relation from supplied passages.
@@ -234,7 +235,10 @@ def extract_facts(
         direct = _grounds_fact(fact, quote, source, antecedent)
         if antecedent and direct:
             quote = source.text[previous_start:source.text.index(quote, start, end) + len(quote)]
-        entry = GroundedFact(fact.model_copy(update={"quote": quote, "source_id": source.passage_id}), source, direct)
+        entry = GroundedFact(
+            fact.model_copy(update={"quote": quote, "source_id": source.passage_id}),
+            source, direct, source.text[previous_start:end] if not direct else "",
+        )
         if direct:
             record["decision"] = "direct"
             result.append(entry)
@@ -261,25 +265,21 @@ Abstain for unclear or contradictory evidence. Do not answer a question or amend
 def review_facts(
     groq: Groq, candidates: list[GroundedFact], *, trace: dict | None = None,
 ) -> list[GroundedFact]:
-    unique = {
-        (item.passage.passage_id, normalize(item.fact.subject), normalize(item.fact.object),
-         item.fact.polarity, item.fact.quote, item.fact.start, item.fact.end): item
-        for item in reversed(candidates)
-    }
-    ranked = list(reversed(unique.values()))[:6]
+    unique = {}
+    for item in candidates:
+        fact = item.fact
+        key = (item.passage.passage_id, normalize(fact.subject), normalize(fact.object),
+               fact.polarity, fact.quote, fact.start, fact.end, item.review_context)
+        unique.setdefault(key, item)
+    ranked = list(unique.values())[:6]
     if not ranked:
         return []
     claims = []
     for i, item in enumerate(ranked, 1):
-        quote = item.fact.quote
-        offset = item.passage.text.index(quote)
         claims.append({
             "id": i, "fact": item.fact.model_dump(exclude={"source_id"}),
             "page": item.passage.source_url,
-            "surrounding": item.passage.text[
-                max((m.end() for m in list(CLAUSE_BREAK.finditer(item.passage.text, 0, offset))[:-1]),
-                    default=0):offset + len(quote)
-            ],
+            "surrounding": item.review_context or item.fact.quote,
         })
     reviewed = groq.structured(FactReview, REVIEW_PROMPT, {"claims": claims})
     approved = set(reviewed.supported)
