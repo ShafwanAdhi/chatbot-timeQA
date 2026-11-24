@@ -74,6 +74,8 @@ def run(args):
         raise ValueError("limit per level must be positive")
     if not 1 <= args.top_k <= 30:
         raise ValueError("top-k must be between 1 and 30")
+    if args.request_interval < 0:
+        raise ValueError("request interval must be nonnegative")
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
         raise ValueError("GROQ_API_KEY is required")
@@ -87,6 +89,7 @@ def run(args):
         "limit_per_level": args.limit_per_level, "mode": "closed_context", "top_k": args.top_k,
         "model": model, "embedding": MODEL, "embedding_revision": MODEL_REVISION,
         "prompt_hash": sha256(prompt.encode()).hexdigest(), "method": args.method,
+        "request_interval": args.request_interval,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     metrics = {"all": Counter(), "easy": Counter(), "hard": Counter()}
@@ -110,11 +113,24 @@ def run(args):
 
     mode = "a" if args.resume else "x"
     usage = Counter()
+    request_after = 0.0
+
+    def pace_request(_request):
+        nonlocal request_after
+        sleep(max(0, request_after - monotonic()))
+        request_after = monotonic() + args.request_interval
 
     def count_provider(response):
+        nonlocal request_after
         usage["calls"] += 1
         if not response.is_success:
             usage["http_errors"] += 1
+            if response.status_code == 429:
+                try:
+                    wait = float(response.headers.get("Retry-After", "35"))
+                except ValueError:
+                    wait = 35
+                request_after = max(request_after, monotonic() + min(max(wait, 0), 60))
             return
         try:
             response.read()
@@ -125,7 +141,7 @@ def run(args):
             pass
 
     with args.output.open(mode, encoding="utf-8") as output, httpx.Client(
-        timeout=35, event_hooks={"response": [count_provider]},
+        timeout=35, event_hooks={"request": [pace_request], "response": [count_provider]},
     ) as client:
         def write(row):
             print(json.dumps(row), file=output, flush=True)
@@ -158,7 +174,6 @@ def run(args):
                     except ProviderError as exc:
                         error = exc.code
                         if error == "GROQ_RATE_LIMIT" and retry == 0:
-                            sleep(35)
                             continue
                     else:
                         error = None
@@ -194,6 +209,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--limit-per-level", type=int)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--top-k", type=int, default=5)
+    parser.add_argument("--request-interval", type=int, default=12, help="Minimum seconds between Groq requests")
     parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--resume", action="store_true")
