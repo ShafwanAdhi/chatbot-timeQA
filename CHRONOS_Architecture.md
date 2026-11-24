@@ -460,42 +460,19 @@ Output: classified candidate facts and one `EvidencePackage`.
 
 | Operator | Intended decision | Important detail |
 |---|---|---|
-| `AT` | Does fact hold at the target point or requested time period? | Treat month/year precision carefully; avoid assuming an entire boundary year. |
-| `BEFORE` | Does fact meet chosen “before” semantics? | Specify fully-before vs at-least-partly-before; do not hide the choice. |
-| `AFTER` | Analogous to BEFORE | Explicit boundary inclusivity. |
-| `BETWEEN` | Interval overlap or containment | Choose interpretation according to question semantics / annotation policy. |
+| `AT` | Require provable overlap with the requested day, month, or year | An explicit whole-period query requires full coverage |
+| `BEFORE` | Require provable overlap before the cutoff period | Exclude the cutoff period |
+| `AFTER` | Require provable overlap after the cutoff period | Exclude the cutoff period |
+| `BETWEEN` | Require provable overlap with the requested range | Include both boundary periods |
 | `BETWEEN_EVENTS` | Does candidate lie strictly between two resolved event anchors? | May require multi-hop evidence; default MVP may return UNKNOWN. |
 
 **Temporal truth is three-valued.** Missing end/start boundaries or coarse precision are **uncertainty**, not automatic match or mismatch.
 
 **Granularity:** A textual interval `1961–1967` often lacks day-level precision. For a year **strictly inside** the interval (e.g. 1965), match can be confident. For a boundary year (e.g. 1967), without dates the fact may apply for only part of that year; return `UNKNOWN` if the question requires whole-year validity or precise-date certainty. Do not force a single answer if multiple roles can overlap.
 
-### 8.4 Python example: conservative `AT` matcher
+### 8.4 Python matcher
 
-```python
-from typing import Literal
-
-TemporalStatus = Literal["MATCH", "MISMATCH", "UNKNOWN"]
-
-
-def match_at_year(start_year: int | None,
-                  end_year: int | None,
-                  query_year: int) -> TemporalStatus:
-    """Conservative year-granularity baseline, not complete interval algebra."""
-    if start_year is not None and query_year < start_year:
-        return "MISMATCH"
-    if end_year is not None and query_year > end_year:
-        return "MISMATCH"
-    if start_year is None or end_year is None:
-        return "UNKNOWN"
-    if start_year == end_year == query_year:
-        return "UNKNOWN"  # unknown coverage of that year
-    if query_year in (start_year, end_year):
-        return "UNKNOWN"  # boundary year may be partial
-    return "MATCH"
-```
-
-For a source explicitly saying **the full year** is covered, or an exact date is available, a finer-grained matcher may yield `MATCH`. Unit tests must cover known boundary edge cases.
+`src/chronos/reasoner.py` evaluates all valid endpoint choices implied by the available date precision. With an inclusive state interval `1961–1967`, `AT 1967` is a `MATCH` for any overlap. A query about 31 December 1967 or the entirety of 1967 is `UNKNOWN` unless the evidence proves that coverage.
 
 ### 8.5 Example reasoning I/O
 
@@ -727,9 +704,9 @@ retrieval:
   faiss_index_type: IndexFlatIP
 
 llm:
-  provider: configurable
-  parser_model: configured_at_runtime
-  extractor_model: configured_at_runtime
+  provider: groq
+  parser_model: openai/gpt-oss-20b  # overridable via GROQ_MODEL
+  extractor_model: openai/gpt-oss-20b
   composer_mode: template  # template | llm
   temperature: 0
   schema_retry_count: 1
