@@ -26,7 +26,7 @@ def fixture_encoder(monkeypatch):
     monkeypatch.setattr("chronos.artifacts.E5Encoder", lambda batch_size, device="cpu": FixtureEncoder())
 
 
-def corpus(tmp_path):
+def corpus(tmp_path, texts=("Almgren held office in 1965.", "Chief of the Army.")):
     data = b"".join(
         json.dumps({
             "idx": f"/wiki/Example_{index}#P39#0",
@@ -35,7 +35,7 @@ def corpus(tmp_path):
             "targets": ["SECRET_TARGET"],
             "paragraphs": ["SECRET_ANNOTATION"],
         }).encode() + b"\n"
-        for index, context in enumerate(["Almgren held office in 1965.", "Chief of the Army."])
+        for index, context in enumerate(texts)
     )
     return (write_source(tmp_path / "dev.easy.json", data),)
 

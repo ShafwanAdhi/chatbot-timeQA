@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
-from chronos.extraction import GroundedFact, TemporalFact, normalize, relation_key
-from chronos.temporal import TemporalQuery, date_bounds
+from chronos.extraction import GroundedFact, TemporalFact, relation_key
+from chronos.temporal import TemporalQuery, date_bounds, normalize
 
 MIN_DAY, MAX_DAY = date.min.toordinal(), date.max.toordinal()
 Status = Literal["MATCH", "MISMATCH", "UNKNOWN"]
@@ -38,6 +38,8 @@ def classify(query: TemporalQuery, fact: TemporalFact) -> Status:
     if window is None or fact.kind == "UNKNOWN":
         return "UNKNOWN"
     lo, hi = window
+    if query.coverage == "FULL" and fact.kind == "POINT" and lo < hi:
+        return "MISMATCH"
     s_min, s_max, e_min, e_max = _extrema(fact)
     cover_start, cover_end = (lo, hi) if query.coverage == "FULL" else (hi, lo)
     if lo > hi or s_min > cover_start or e_max < cover_end:

@@ -8,6 +8,7 @@ from chronos.extraction import extract_facts
 from chronos.llm import Groq, parse_query
 from chronos.reasoner import reason
 from chronos.retrieval import HybridRetriever
+from chronos.temporal import normalize
 from chronos.timeqa import SourceContext
 
 
@@ -39,8 +40,9 @@ def ask(
     hits = retriever.retrieve(question, top_k, source=source)
     facts = extract_facts(groq, [hit.passage for hit in hits], query.relation) if hits else []
     result = reason(query, facts)
+    labels = {normalize(answer): answer for answer in result.answers}
     evidence = {
-        (item.fact.object, item.passage.passage_id, item.passage.source_url, item.fact.quote)
+        (labels[normalize(item.fact.object)], item.passage.passage_id, item.passage.source_url, item.fact.quote)
         for item in result.evidence
     }
     return Answer(

@@ -18,7 +18,9 @@ def anyio_backend():
 @pytest.mark.anyio
 async def test_ask_runs_real_retrieval_with_mock_groq(tmp_path, monkeypatch):
     monkeypatch.setattr("chronos.artifacts.E5Encoder", lambda *_: FixtureEncoder())
-    directory = build_index(tmp_path, tmp_path / "artifacts", corpus(tmp_path))
+    directory = build_index(tmp_path, tmp_path / "artifacts", corpus(tmp_path, (
+        "Almgren held office in 1965.", "Almgren held OFFICE in 1965.",
+    )))
 
     class QueryEncoder(FixtureEncoder):
         def encode_queries(self, texts):
@@ -49,12 +51,11 @@ async def test_ask_runs_real_retrieval_with_mock_groq(tmp_path, monkeypatch):
                 "subject": "Almgren", "relation": "position_held", "operator": "AT",
                 "start": "1965", "end": None, "anchors": [], "coverage": "ANY",
             })
-        source = next(item for item in payload["passages"] if item["text"].startswith("Almgren"))
         return completion({"facts": [{
             "source_id": source["source_id"], "subject": "Almgren",
-            "relation": "position_held", "object": "office", "kind": "POINT",
+            "relation": "position_held", "object": source["text"].split()[2], "kind": "POINT",
             "start": "1965", "end": None, "polarity": "AFFIRMED", "quote": source["text"],
-        }]})
+        } for source in payload["passages"] if source["text"].startswith("Almgren")]})
 
     app = create_app(directory, api_key="secret", transport=httpx.MockTransport(mock))
     transport = httpx.ASGITransport(app=app)
@@ -67,8 +68,11 @@ async def test_ask_runs_real_retrieval_with_mock_groq(tmp_path, monkeypatch):
         assert response.status_code == 200
         result = response.json()
         assert result["status"] == "SUPPORTED"
-        assert result["answers"] == ["office"]
-        assert result["evidence"][0]["quote"] == "Almgren held office in 1965."
+        assert len(result["answers"]) == 1
+        assert {item["quote"] for item in result["evidence"]} == {
+            "Almgren held office in 1965.", "Almgren held OFFICE in 1965.",
+        }
+        assert {item["answer"] for item in result["evidence"]} == set(result["answers"])
         assert calls == ["TemporalQuery", "FactBatch"]
         abstention = await client.post("/api/v1/ask", json={"question": "Before he retired?"})
         assert abstention.status_code == 200

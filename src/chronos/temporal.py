@@ -2,10 +2,20 @@
 
 import calendar
 import re
+import unicodedata
 from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
+
+
+def normalize(text: str) -> str:
+    return " ".join(re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold()))
+
+
+def contains_phrase(text: str, phrase: str) -> bool:
+    words = normalize(phrase)
+    return bool(words) and f" {words} " in f" {normalize(text)} "
 
 MONTHS = {
     name.casefold(): month for group in (calendar.month_name, calendar.month_abbr)
@@ -35,8 +45,7 @@ def date_bounds(value: str) -> tuple[int, int]:
     return first.toordinal(), last.toordinal()
 
 
-def date_literals(text: str) -> set[str]:
-    values = set()
+def date_mentions(text: str):
     for match in DATE_TEXT.finditer(text):
         literal = match.group().casefold()
         parts = re.findall(r"\w+", literal)
@@ -49,8 +58,11 @@ def date_literals(text: str) -> set[str]:
             date_bounds(literal)
         except ValueError:
             continue
-        values.add(literal)
-    return values
+        yield literal, match.start(), match.end()
+
+
+def date_literals(text: str) -> set[str]:
+    return {literal for literal, _, _ in date_mentions(text)}
 
 
 class Structured(BaseModel):

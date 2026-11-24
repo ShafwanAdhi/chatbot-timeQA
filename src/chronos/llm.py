@@ -6,7 +6,7 @@ from typing import TypeVar
 
 import httpx
 
-from chronos.temporal import Structured, TemporalQuery, date_literals
+from chronos.temporal import Structured, TemporalQuery, contains_phrase, date_literals
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_MODEL = "openai/gpt-oss-20b"
@@ -88,6 +88,8 @@ def parse_query(groq: Groq, question: str) -> TemporalQuery:
     literals = date_literals(question)
 
     def grounded(query: TemporalQuery) -> None:
+        if query.start is not None and not contains_phrase(question, query.subject):
+            raise ValueError("subject absent from question")
         if any(value is not None and value not in literals for value in (query.start, query.end)):
             raise ValueError("date absent from question at this precision")
         if any(not anchor.strip() or anchor.casefold() not in question.casefold() for anchor in query.anchors):

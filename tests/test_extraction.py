@@ -1,4 +1,5 @@
 import httpx
+import pytest
 
 from chronos.extraction import extract_facts
 from chronos.llm import Groq
@@ -23,3 +24,35 @@ def test_grounding_restores_exact_text_and_rejects_invented_evidence():
     assert len(result) == 1
     assert result[0].fact.quote == text
     assert result[0].passage is passage
+
+
+def test_exact_names_and_dates_cannot_turn_visits_or_denials_into_employment():
+    texts = [
+        "Alice visited Acme in 2001.", "Alice never worked for Acme in 2001.",
+        "Alice worked for Acme in 2001.",
+    ]
+    passages = [Passage(str(i), "d", "c", i, text, "hash", "idx", None)
+                for i, text in enumerate(texts)]
+    raw = {
+        "subject": "Alice", "object": "Acme", "relation": "employer",
+        "kind": "POINT", "start": "2001", "end": None, "polarity": "AFFIRMED",
+    }
+    outputs = {"facts": [raw | {"source_id": p.passage_id, "quote": p.text} for p in passages]}
+    with httpx.Client(transport=httpx.MockTransport(lambda _: completion(outputs))) as client:
+        result = extract_facts(Groq("key", client), passages, "employer")
+    assert [item.fact.quote for item in result] == [texts[2]]
+
+
+@pytest.mark.parametrize("text", [
+    "Alice worked for Acme in 2001 and 2005.",
+    "Alice worked for Acme from 2001 until 2005.",
+])
+def test_ambiguous_boundary_does_not_prove_an_inclusive_interval(text):
+    passage = Passage("p", "d", "c", 0, text, "hash", "idx", None)
+    raw = {
+        "source_id": "p", "subject": "Alice", "object": "Acme", "relation": "employer",
+        "kind": "INTERVAL", "start": "2001", "end": "2005", "polarity": "AFFIRMED",
+        "quote": text,
+    }
+    with httpx.Client(transport=httpx.MockTransport(lambda _: completion({"facts": [raw]}))) as client:
+        assert extract_facts(Groq("key", client), [passage], "employer") == []

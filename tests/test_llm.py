@@ -50,3 +50,13 @@ def test_provider_timeout_has_its_own_error():
     with httpx.Client(transport=httpx.MockTransport(mock)) as client:
         with pytest.raises(ProviderError, match="GROQ_TIMEOUT"):
             parse_query(Groq("secret", client), "Who held office in 1965?")
+
+
+def test_parser_rejects_invented_subject():
+    data = {
+        "subject": "Bob", "relation": "employer", "operator": "AT",
+        "start": "2001", "end": None, "anchors": [], "coverage": "ANY",
+    }
+    with httpx.Client(transport=httpx.MockTransport(lambda _: completion(data))) as client:
+        with pytest.raises(ProviderError, match="GROQ_INVALID_OUTPUT"):
+            parse_query(Groq("key", client), "Who employed Alice in 2001?")

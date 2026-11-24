@@ -47,3 +47,5 @@ Invoke-RestMethod http://127.0.0.1:8000/api/v1/ask -Method Post -ContentType app
 The ask endpoint returns a cited `SUPPORTED` answer or `INSUFFICIENT_EVIDENCE`. Configuration, timeout, and quota errors have distinct HTTP status and error codes. Health reports Groq configuration without making a paid call. Set `CHRONOS_DEV=1` before startup to enable `POST /api/v1/retrieve` for rank inspection.
 
 For calendar queries, CHRONOS accepts any provable overlap, including a source interval ending somewhere in the requested year. An explicit whole-period request requires coverage of the entire period. `BEFORE` and `AFTER` exclude the specified cutoff period.
+
+Grounding uses explicit English clause patterns for positions, employers, teams, spouses, namesakes, and locations. Unrecognized phrasing can produce abstentions. Evaluate relation coverage on TimeQA dev before freezing benchmark settings.

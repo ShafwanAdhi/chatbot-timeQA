@@ -1,7 +1,6 @@
 """Extract candidate facts and keep only source-grounded evidence."""
 
 import re
-import unicodedata
 from dataclasses import dataclass
 from typing import Literal
 
@@ -9,17 +8,23 @@ from pydantic import model_validator
 
 from chronos.llm import Groq
 from chronos.passages import Passage
-from chronos.temporal import Structured, date_bounds, date_literals
+from chronos.temporal import Structured, date_bounds, date_mentions, normalize
 
 RELATIONS = {
     "held_position": "position_held", "position": "position_held",
     "works_for": "employer", "worked_for": "employer", "employed_by": "employer",
     "team_played_for": "played_for", "married_to": "spouse",
 }
-
-
-def normalize(text: str) -> str:
-    return " ".join(re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold()))
+RELATION_CUES = {
+    "position_held": r"held|served as|worked as|became|was elected as|was appointed as|was",
+    "employer": r"worked for|works for|employed by",
+    "played_for": r"played for|plays for",
+    "spouse": r"married|was married to",
+    "named_after": r"was named after|is named after",
+    "located_in": r"was located in|is located in|was in|is in",
+}
+CLAUSE_BREAK = re.compile(r";\s*|(?<=[.!?])\s+(?=[A-Z])")
+NEGATION = re.compile(r"\b(?:not|never|no|neither)\b")
 
 
 def relation_key(text: str) -> str:
@@ -75,11 +80,6 @@ relation and each reported date. Keep the subject and object as word forms in th
 Use the supplied source_id and return no facts if the passages lack supporting evidence."""
 
 
-def _contains_phrase(text: str, phrase: str) -> bool:
-    words = normalize(phrase)
-    return bool(words) and f" {words} " in f" {normalize(text)} "
-
-
 def _restore_quote(text: str, quote: str) -> str | None:
     words = quote.split()
     if not words:
@@ -88,6 +88,42 @@ def _restore_quote(text: str, quote: str) -> str | None:
         return quote
     match = re.search(r"\s+".join(map(re.escape, words)), text)
     return match.group() if match else None
+
+
+def _grounds_time(fact: TemporalFact, clause: str) -> bool:
+    mentions = list(date_mentions(clause))
+    expected = [value for value in (fact.start, fact.end) if value is not None]
+    if [value for value, _, _ in mentions] != expected:
+        return False
+    if not mentions:
+        return True
+    if len(mentions) == 1:
+        _, start, _ = mentions[0]
+        return re.search(r"\b(?:before|after|until|till)\s*$", clause[:start], re.I) is None
+    _, start, first_end = mentions[0]
+    _, second_start, _ = mentions[1]
+    separator = clause[first_end:second_start].strip().casefold()
+    return separator in {"to", "through", "-", "\u2013", "\u2014"} or (
+        separator == "and" and re.search(r"\bbetween\s*$", clause[:start], re.I) is not None
+    )
+
+
+def _grounds_fact(fact: TemporalFact, quote: str) -> bool:
+    subject, obj = normalize(fact.subject), normalize(fact.object)
+    cue = RELATION_CUES.get(relation_key(fact.relation))
+    if not subject or not obj or cue is None:
+        return False
+    pattern = re.compile(
+        rf"(?<!\w){re.escape(subject)} (?P<qualifier>(?:\w+ ){{0,5}})"
+        rf"(?:{cue}) (?P<after>(?:(?:not|never|no|neither) )?)(?:the |a |an )?{re.escape(obj)}(?!\w)"
+    )
+    for clause in CLAUSE_BREAK.split(quote):
+        match = pattern.search(normalize(clause))
+        if match is None or not _grounds_time(fact, clause):
+            continue
+        if bool(NEGATION.search(match["qualifier"] + match["after"])) == (fact.polarity == "NEGATED"):
+            return True
+    return False
 
 
 def extract_facts(groq: Groq, passages: list[Passage], relation: str) -> list[GroundedFact]:
@@ -102,15 +138,7 @@ def extract_facts(groq: Groq, passages: list[Passage], relation: str) -> list[Gr
         if source is None:
             continue
         quote = _restore_quote(source.text, fact.quote)
-        if (
-            not quote or not _contains_phrase(quote, fact.subject)
-            or not _contains_phrase(quote, fact.object) or not relation_key(fact.relation)
-        ):
-            continue
-        literals = date_literals(quote)
-        if any(value is not None and value not in literals for value in (fact.start, fact.end)):
-            continue
-        if fact.polarity == "NEGATED" and not re.search(r"\b(?:not|never|no|neither)\b", quote, re.I):
+        if not quote or relation_key(fact.relation) != relation_key(relation) or not _grounds_fact(fact, quote):
             continue
         result.append(GroundedFact(fact.model_copy(update={"quote": quote}), source))
     return result
