@@ -1,0 +1,100 @@
+import json
+
+import httpx
+import numpy as np
+import pytest
+
+from chronos.api import create_app
+from chronos.artifacts import build_index
+from test_artifacts import FixtureEncoder, corpus
+from test_llm import completion
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.mark.anyio
+async def test_ask_runs_real_retrieval_with_mock_groq(tmp_path, monkeypatch):
+    monkeypatch.setattr("chronos.artifacts.E5Encoder", lambda *_: FixtureEncoder())
+    directory = build_index(tmp_path, tmp_path / "artifacts", corpus(tmp_path))
+
+    class QueryEncoder(FixtureEncoder):
+        def encode_queries(self, texts):
+            vector = np.zeros((1, 768), dtype=np.float32)
+            vector[0, 0] = 1
+            return vector
+
+    monkeypatch.setattr("chronos.api.E5Encoder", QueryEncoder)
+    calls = []
+
+    def mock(request):
+        data = json.loads(request.content)
+        calls.append(data["response_format"]["json_schema"]["name"])
+        payload = json.loads(data["messages"][1]["content"])
+        if calls[-1] == "TemporalQuery":
+            if payload["question"] == "timeout":
+                raise httpx.ReadTimeout("timeout", request=request)
+            if payload["question"] == "quota":
+                return httpx.Response(429)
+            if payload["question"] == "bad JSON":
+                return httpx.Response(200, content=b"{")
+            if payload["question"] == "Before he retired?":
+                return completion({
+                    "subject": "Almgren", "relation": "position_held", "operator": "BETWEEN_EVENTS",
+                    "start": None, "end": None, "anchors": ["he retired"], "coverage": "ANY",
+                })
+            return completion({
+                "subject": "Almgren", "relation": "position_held", "operator": "AT",
+                "start": "1965", "end": None, "anchors": [], "coverage": "ANY",
+            })
+        source = next(item for item in payload["passages"] if item["text"].startswith("Almgren"))
+        return completion({"facts": [{
+            "source_id": source["source_id"], "subject": "Almgren",
+            "relation": "position_held", "object": "office", "kind": "POINT",
+            "start": "1965", "end": None, "polarity": "AFFIRMED", "quote": source["text"],
+        }]})
+
+    app = create_app(directory, api_key="secret", transport=httpx.MockTransport(mock))
+    transport = httpx.ASGITransport(app=app)
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=transport, base_url="http://test",
+    ) as client:
+        assert (await client.get("/health")).status_code == 200
+        assert (await client.post("/api/v1/retrieve", json={"question": "Almgren"})).status_code == 404
+        response = await client.post("/api/v1/ask", json={"question": "What office did Almgren hold in 1965?"})
+        assert response.status_code == 200
+        result = response.json()
+        assert result["status"] == "SUPPORTED"
+        assert result["answers"] == ["office"]
+        assert result["evidence"][0]["quote"] == "Almgren held office in 1965."
+        assert calls == ["TemporalQuery", "FactBatch"]
+        abstention = await client.post("/api/v1/ask", json={"question": "Before he retired?"})
+        assert abstention.status_code == 200
+        assert abstention.json()["status"] == "INSUFFICIENT_EVIDENCE"
+        assert calls[-1] == "TemporalQuery"
+        for question, status, code in [
+            ("  ", 422, "INVALID_INPUT"), ("timeout", 504, "GROQ_TIMEOUT"),
+            ("quota", 429, "GROQ_RATE_LIMIT"), ("bad JSON", 502, "GROQ_INVALID_OUTPUT"),
+        ]:
+            response = await client.post("/api/v1/ask", json={"question": question})
+            assert response.status_code == status
+            assert response.json() == {"error": {"code": code}}
+    assert calls.count("FactBatch") == 1
+    assert calls.count("TemporalQuery") == 6
+
+
+@pytest.mark.anyio
+async def test_server_reports_missing_dependencies(tmp_path):
+    app = create_app(tmp_path / "missing", api_key="")
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test",
+    ) as client:
+        health = await client.get("/health")
+        assert health.status_code == 503
+        assert health.json()["components"]["index"] == "unavailable"
+        response = await client.post("/api/v1/ask", json={"question": "Where in 1967?"})
+        assert response.json() == {
+            "error": {"code": "INDEX_NOT_READY"},
+        }

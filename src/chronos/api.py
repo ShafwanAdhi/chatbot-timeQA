@@ -1,0 +1,120 @@
+"""FastAPI entry point for the TimeQA online pipeline."""
+
+import os
+import sqlite3
+from contextlib import asynccontextmanager
+from dataclasses import asdict
+from pathlib import Path
+
+import httpx
+from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import Field
+
+from chronos.artifacts import load_index
+from chronos.embeddings import E5Encoder
+from chronos.llm import DEFAULT_MODEL, Groq, ProviderError
+from chronos.pipeline import Answer, ask
+from chronos.retrieval import HybridRetriever
+from chronos.temporal import Structured
+
+
+class AskRequest(Structured):
+    question: str = Field(min_length=1, max_length=2000, pattern=r"\S")
+    top_k: int = Field(default=5, ge=1, le=30)
+
+
+def _error(code: str, status: int) -> JSONResponse:
+    return JSONResponse({"error": {"code": code}}, status_code=status)
+
+
+def create_app(
+    directory: Path | None = None, *, api_key: str | None = None,
+    model: str = DEFAULT_MODEL, dev: bool = False, transport: httpx.BaseTransport | None = None,
+) -> FastAPI:
+    key = api_key.strip() if api_key else ""
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        app.state.index_ready = False
+        app.state.retriever = None
+        app.state.groq = None
+        if directory is not None:
+            try:
+                index = load_index(directory)
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError, sqlite3.DatabaseError):
+                pass
+            else:
+                app.state.index_ready = True
+                try:
+                    app.state.retriever = HybridRetriever(E5Encoder(), index)
+                except (OSError, RuntimeError, ValueError):
+                    pass
+        with httpx.Client(timeout=httpx.Timeout(30, connect=5), transport=transport) as client:
+            if key:
+                app.state.groq = Groq(key, client, model)
+            yield
+
+    app = FastAPI(title="CHRONOS", lifespan=lifespan)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(_request, _exc):
+        return _error("INVALID_INPUT", 422)
+
+    @app.exception_handler(ProviderError)
+    async def provider_error(_request, exc):
+        status = {"GROQ_TIMEOUT": 504, "GROQ_RATE_LIMIT": 429}.get(exc.code, 502)
+        return _error(exc.code, status)
+
+    @app.get("/health")
+    def health():
+        components = {
+            "index": "ready" if app.state.index_ready else "unavailable",
+            "encoder": "ready" if app.state.retriever is not None else "unavailable",
+            "groq": "configured" if key else "unconfigured",
+        }
+        ready = app.state.retriever is not None and bool(key)
+        return JSONResponse({"status": "ready" if ready else "not_ready", "components": components},
+                            status_code=200 if ready else 503)
+
+    def retrieval_error() -> JSONResponse | None:
+        if not app.state.index_ready:
+            return _error("INDEX_NOT_READY", 503)
+        if app.state.retriever is None:
+            return _error("ENCODER_NOT_READY", 503)
+        return None
+
+    @app.post("/api/v1/ask", response_model=Answer)
+    def answer(request: AskRequest):
+        error = retrieval_error()
+        if error is not None:
+            return error
+        if app.state.groq is None:
+            return _error("GROQ_NOT_CONFIGURED", 503)
+        return ask(app.state.retriever, app.state.groq, request.question.strip(), request.top_k)
+
+    if dev:
+        @app.post("/api/v1/retrieve")
+        def retrieve(request: AskRequest):
+            error = retrieval_error()
+            if error is not None:
+                return error
+            hits = app.state.retriever.retrieve(request.question.strip(), request.top_k)
+            return {
+                "retrieval_mode": "corpus_rag",
+                "hits": [asdict(hit.rank) | {"retrieval_rank": idx, "source_url": hit.passage.source_url}
+                         for idx, hit in enumerate(hits, 1)],
+            }
+
+    return app
+
+
+def app_from_env() -> FastAPI:
+    path = os.getenv("CHRONOS_INDEX_DIR")
+    return create_app(
+        Path(path) if path else None,
+        api_key=os.getenv("GROQ_API_KEY"),
+        model=os.getenv("GROQ_MODEL", DEFAULT_MODEL),
+        dev=os.getenv("CHRONOS_DEV") == "1",
+    )

@@ -1,4 +1,4 @@
-# CHRONOS offline pipeline
+# CHRONOS
 
 Requires Python 3.11 with SQLite FTS5 and [uv](https://docs.astral.sh/uv/). Run from the repository root.
 
@@ -24,3 +24,26 @@ uv run --locked pytest -q
 The generation contains `passages.sqlite` (exact text, provenance, BM25), `faiss.index` (cosine ranking), `row_to_passage_id.json`, and `manifest.json`. Verification uses local artifacts and does not load E5. Open generations created by this pipeline or from a trusted source.
 
 `closed_context` builds the lexical index from one TimeQA context in memory. Paper benchmark scores use that restricted candidate pool. Evaluation using the global demo corpus is transductive because it includes unlabeled test source contexts.
+
+## Online API
+
+Set `CHRONOS_INDEX_DIR` to one verified generation and provide `GROQ_API_KEY` through your environment or an ignored local `.env`. The default model is `openai/gpt-oss-20b`. An override via `GROQ_MODEL` needs Groq strict structured outputs.
+
+```powershell
+$env:CHRONOS_INDEX_DIR = 'artifacts/<generation>'
+uv run --locked uvicorn chronos.api:app_from_env --factory --host 127.0.0.1
+```
+
+For a local `.env`, add `--env-file .env` to `uv run`. From another terminal:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/health
+Invoke-RestMethod http://127.0.0.1:8000/api/v1/ask -Method Post -ContentType application/json -Body (@{
+    question = 'What position did Ian Gibson hold before Mar 2000?'
+    top_k = 5
+} | ConvertTo-Json)
+```
+
+The ask endpoint returns a cited `SUPPORTED` answer or `INSUFFICIENT_EVIDENCE`. Configuration, timeout, and quota errors have distinct HTTP status and error codes. Health reports Groq configuration without making a paid call. Set `CHRONOS_DEV=1` before startup to enable `POST /api/v1/retrieve` for rank inspection.
+
+For calendar queries, CHRONOS accepts any provable overlap, including a source interval ending somewhere in the requested year. An explicit whole-period request requires coverage of the entire period. `BEFORE` and `AFTER` exclude the specified cutoff period.
