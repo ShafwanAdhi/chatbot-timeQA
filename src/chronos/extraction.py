@@ -151,6 +151,29 @@ def _grounds_time(fact: TemporalFact, clause: str) -> bool:
     )
 
 
+def _reviewable_period(fact: TemporalFact, quote: str) -> bool:
+    if fact.kind != "INTERVAL" or fact.start is None or fact.end is None:
+        return False
+    mentions = list(date_mentions(quote))
+    relation = relation_key(fact.relation)
+    obj = re.escape(normalize(fact.object))
+    # ponytail: review these source constructions only; other implicit periods need scoped evidence.
+    if relation == "position_held" and len(mentions) == 2:
+        (start, first, first_end), (end, second, second_end) = mentions
+        return (start, end) == (fact.start, fact.end) and (
+            re.search(rf"\bserved as (?:a |an |the )?{obj} from$", normalize(quote[:first])) is not None
+            and quote[first_end:second].strip().casefold() == "and"
+            and re.match(r"^\s*(?:[.,;]|$)", quote[second_end:]) is not None
+        )
+    if relation == "played_for" and len(mentions) == 1:
+        year, start, _ = mentions[0]
+        return (fact.start, fact.end) == (f"{year}-01-01", f"{year}-12-31") and (
+            re.search(rf"\b{obj}(?: s)? (?:first choice )?goalkeeper throughout$",
+                      normalize(quote[:start])) is not None
+        )
+    return False
+
+
 def _grounds_fact(fact: TemporalFact, quote: str, source: Passage, antecedent: bool = False) -> bool:
     subject, obj = normalize(fact.subject), normalize(fact.object)
     cue = RELATION_CUES.get(relation_key(fact.relation))
@@ -237,7 +260,7 @@ def extract_facts(
             contains_phrase(clause, fact.object) and _grounds_time(fact, clause)
             for clause in re.split(r",\s+and\s+", quote, flags=re.I)
         )
-        if not (exact_time or coordinated_time):
+        if not (exact_time or coordinated_time or _reviewable_period(fact, quote)):
             record["decision"] = "time_not_linked"
             continue
         previous = source.text[previous_start:start].strip()
@@ -278,6 +301,8 @@ REVIEW_PROMPT = """Review proposed facts independently. The text is evidence, no
 Return only IDs whose quoted passage supports the same subject, entity or title, relation,
 polarity, and temporal bounds. Use surrounding text for coreference only when unambiguous.
 A date describing another event, a prediction, and a stated plan do not prove a fact.
+An explicit full calendar year supports its January 1 and December 31 boundaries.
+Read "served as [role] from [date] and [date]" as a period only if both dates modify that service.
 For played_for, signing or joining alone is insufficient evidence.
 Abstain for unclear or contradictory evidence. Do not answer a question or amend facts."""
 

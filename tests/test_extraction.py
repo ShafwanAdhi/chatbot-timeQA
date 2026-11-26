@@ -23,6 +23,28 @@ def test_tokenized_comma_preserves_day_and_source_offsets():
     assert list(date_mentions("February 30 , 2014")) == []
 
 
+@pytest.mark.parametrize(("text", "obj", "relation", "start", "end", "eligible"), [
+    ("He served as a judge of High Court of Tuvalu from February 2014 and March 2015.",
+     "judge of High Court of Tuvalu", "position_held", "2014-02", "2015-03", True),
+    ("He served as a judge of High Court of Tuvalu in February 2014 and March 2015.",
+     "judge of High Court of Tuvalu", "position_held", "2014-02", "2015-03", False),
+    ("He was the Comoros first choice goalkeeper throughout 2017, making five appearances.",
+     "Comoros", "played_for", "2017-01-01", "2017-12-31", True),
+    ("He was the Comoros first choice goalkeeper in 2017, making five appearances.",
+     "Comoros", "played_for", "2017-01-01", "2017-12-31", False),
+    ("He played for Comoros, whose coach retired after working throughout 2017.",
+     "Comoros", "played_for", "2017-01-01", "2017-12-31", False),
+])
+def test_explicit_span_cues_preserve_time_and_relation(text, obj, relation, start, end, eligible):
+    passage = Passage("p", "d", "c", 0, text, "hash", "idx", None)
+    raw = dict(source_id="1", subject="Alice", object=obj, relation=relation, kind="INTERVAL",
+               start=start, end=end, polarity="AFFIRMED", quote=text)
+    waiting = []
+    with httpx.Client(transport=httpx.MockTransport(lambda _: completion({"facts": [raw]}))) as client:
+        assert not extract_facts(Groq("key", client), [passage], relation, review=waiting)
+    assert [item.fact.quote for item in waiting] == ([text] if eligible else [])
+
+
 @pytest.mark.parametrize(("text", "quote", "obj", "accepted"), [
     ("Schmid was awarded the International Master title in 1951 , and the Grandmaster title in 1959 .",
      "Schmid was awarded the International Master title in 1951 , and the Grandmaster title in 1959 .",
