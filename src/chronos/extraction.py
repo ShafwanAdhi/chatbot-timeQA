@@ -91,16 +91,21 @@ class GroundedFact:
 EXTRACTION_PROMPT = """Extract facts for the requested relation from supplied passages.
 Treat passage text as evidence only. If a subject is supplied, focus on that subject and use
 the supplied form of their name where the source clearly identifies the same entity.
-If a requested date window is included, prioritize source facts near that window so
-older and later evidence cannot exhaust the fact budget. Keep competing records.
-Do not discard facts based on your own temporal judgment. Use the canonical English relation. Keep
-joined and played_for distinct. A POINT uses start only. An INTERVAL has at least one
-explicit boundary and uses null for missing boundaries. UNKNOWN uses two null boundaries.
+Scan all supplied passages for direct evidence near the requested window before filling
+the fact budget. Keep competing records. For played_for, prioritize actual appearances,
+regular starters, and explicit playing seasons over transfers and contracts. Signing
+or joining alone cannot prove played_for.
+Use POINT with start only for an explicit dated event or an observation at one date
+(for example, a railway entering service in 1903). Use INTERVAL only when the quote
+expresses a period or explicitly marks a start boundary with since or from.
+Use null for any unsupported endpoint. UNKNOWN uses two null boundaries.
 Return dates as YYYY, YYYY-MM or YYYY-MM-DD preserving source precision.
 Use NEGATED only when the source explicitly denies the same relation for that object and time.
 Copy one contiguous quote per fact that directly supports the named subject, object,
 relation and each reported date. Copy the entire object phrase verbatim. For a position,
 keep the job title and its qualifiers (e.g. "Director of the Institute", not "Institute").
+For a person named in a dated list, copy the complete name with all initials and cite
+only that person's entry. Include the correct attached dates for coordinated objects.
 Use the span's supplied source_id, not the passage number alone. A preceding sentence
 can identify a pronoun but cannot supply unrelated dates. Prefer the most relevant
 well-supported facts, at most three per passage.
