@@ -23,6 +23,27 @@ def test_tokenized_comma_preserves_day_and_source_offsets():
     assert list(date_mentions("February 30 , 2014")) == []
 
 
+@pytest.mark.parametrize(("text", "quote", "obj", "accepted"), [
+    ("Schmid was awarded the International Master title in 1951 , and the Grandmaster title in 1959 .",
+     "Schmid was awarded the International Master title in 1951 , and the Grandmaster title in 1959 .",
+     "Grandmaster", True),
+    ("Schmid was awarded the International Master title in 1951 , and the Grandmaster title in 1959 .",
+     "Schmid was awarded the International Master title in 1951 , and the Grandmaster title in 1959 .",
+     "International Master", False),
+    ("The board denied that Schmid was awarded the Grandmaster title in 1959.",
+     "Schmid was awarded the Grandmaster title in 1959.", "Grandmaster", False),
+])
+def test_coordinated_dates_must_support_the_same_object(text, quote, obj, accepted):
+    passage = Passage("p", "wiki:Schmid", "c", 0, text, "hash", "idx", None)
+    raw = dict(source_id="1", subject="Schmid", object=obj, relation="chess_title", kind="POINT",
+               start="1959", end=None, polarity="AFFIRMED", quote=quote)
+    waiting = []
+    with httpx.Client(transport=httpx.MockTransport(lambda _: completion({"facts": [raw]}))) as client:
+        facts = extract_facts(Groq("key", client), [passage], "chess_title", review=waiting)
+    assert facts == []
+    assert [claim.fact.quote for claim in waiting] == ([text] if accepted else [])
+
+
 def test_grounding_restores_exact_text_and_rejects_invented_evidence():
     text = "Carl Eric Almgren\n served as Chief of the Defence Staff from 1961 to 1967."
     passage = Passage("p1", "d", "context", 0, text, "hash", "idx", None)

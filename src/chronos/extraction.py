@@ -212,14 +212,26 @@ def extract_facts(
             continue
         source, start, end, previous_start = span
         record["passage_id"] = source.passage_id
-        quote = _restore_quote(source.text[start:end], fact.quote)
+        span_text = source.text[start:end]
+        quote = _restore_quote(span_text, fact.quote)
         if not quote:
             record["decision"] = "quote_mismatch"
             continue
         if relation_key(fact.relation) != relation_key(relation):
             record["decision"] = "relation_mismatch"
             continue
-        if not _grounds_time(fact, quote):
+        quote_start = span_text.index(quote)
+        prefix = span_text[:quote_start]
+        if INDIRECT.search(prefix) or NEGATION.search(normalize(prefix)):
+            record["decision"] = "unsupported_clause"
+            continue
+        exact_time = _grounds_time(fact, quote)
+        # ponytail: handle coordinated object/date pairs; richer syntax needs scoped evidence review.
+        coordinated_time = not exact_time and any(
+            contains_phrase(clause, fact.object) and _grounds_time(fact, clause)
+            for clause in re.split(r",\s+and\s+", quote, flags=re.I)
+        )
+        if not (exact_time or coordinated_time):
             record["decision"] = "time_not_linked"
             continue
         previous = source.text[previous_start:start].strip()
@@ -235,7 +247,7 @@ def extract_facts(
                                      and not re.search(r"\bplayed\b", quote, re.I)):
             record["decision"] = "unsupported_clause"
             continue
-        direct = _grounds_fact(fact, quote, source, antecedent)
+        direct = exact_time and _grounds_fact(fact, quote, source, antecedent)
         if antecedent and direct:
             quote = source.text[previous_start:source.text.index(quote, start, end) + len(quote)]
         entry = GroundedFact(
@@ -247,8 +259,7 @@ def extract_facts(
             result.append(entry)
         elif review is not None and fact.kind != "UNKNOWN" and contains_phrase(quote, fact.object):
             # Only offer genuine quotes with explicit dates and consistent polarity for review.
-            if (bool(NEGATION.search(normalize(quote))) == (fact.polarity == "NEGATED")
-                    and any(_grounds_time(fact, clause) for clause in CLAUSE_BREAK.split(quote))):
+            if bool(NEGATION.search(normalize(quote))) == (fact.polarity == "NEGATED"):
                 review.append(entry)
                 record["decision"] = "review_candidate"
                 continue
