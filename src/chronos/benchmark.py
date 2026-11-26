@@ -125,6 +125,13 @@ def run(args):
             cases = keys
         else:
             excluded_pages = {key[2].split("#", 1)[0] for key in keys}
+    pinned = {}
+    if args.pin_passages:
+        with args.pin_passages.open(encoding="utf-8") as report:
+            for line in report:
+                row = json.loads(line)
+                if row["kind"] == "result":
+                    pinned[tuple(row["id"])] = row["ranked_passages"]
     prompt = DIRECT_PROMPT if args.method == "e1" else QUERY_PROMPT + EXTRACTION_PROMPT + REVIEW_PROMPT
     metadata = {
         "kind": "manifest", "revision": check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
@@ -135,6 +142,8 @@ def run(args):
         "request_interval": args.request_interval,
         "case_report_hash": sha256(case_file.read_bytes()).hexdigest() if case_file else None,
         "case_filter": "include" if args.cases else "exclude_pages" if case_file else None,
+        "pinned_passages": sha256(args.pin_passages.read_bytes()).hexdigest() if args.pin_passages else None,
+        "expand_neighbors": args.expand_neighbors,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     metrics = {"all": Counter(), "easy": Counter(), "hard": Counter()}
@@ -175,11 +184,6 @@ def run(args):
         usage["calls"] += 1
         if not response.is_success:
             usage["http_errors"] += 1
-            if response.status_code == 429:
-                wait = quota_wait_seconds(response.headers.get("Retry-After", "35"))
-                request_after = max(request_after, monotonic() + wait)
-                if wait > 60:
-                    raise ValueError(f"Groq quota resets in {wait}s. Resume this report with --resume.")
             return
         try:
             response.read()
@@ -209,25 +213,25 @@ def run(args):
                 answers, error = [], None
                 context = project_context(row)
                 hits = retriever.retrieve(row.question, args.top_k, source=context)
+                if args.pin_passages and [hit.passage.passage_id for hit in hits] != pinned.get(row.key):
+                    raise ValueError(f"ranked passages differ from pinned report for {row.key}")
+                if args.expand_neighbors:
+                    hits = retriever.expand_context(hits, context)
                 passages = [hit.passage for hit in hits]
                 passage_ids = [passage.passage_id for passage in passages]
-                for retry in range(2):
-                    trace = {}
-                    try:
-                        if args.method == "e1":
-                            direct = direct_answer(groq, row.question, passages)
-                            answers = [direct] if direct and direct.strip() else []
-                        else:
-                            fixed = SimpleNamespace(retrieve=lambda *_args, **_kwargs: hits)
-                            answers = ask(fixed, groq, row.question, args.top_k,
-                                          source=context, trace=trace).answers
-                    except ProviderError as exc:
-                        error = exc.code
-                        if error == "GROQ_RATE_LIMIT" and retry == 0:
-                            continue
+                trace = {}
+                try:
+                    if args.method == "e1":
+                        direct = direct_answer(groq, row.question, passages)
+                        answers = [direct] if direct and direct.strip() else []
                     else:
-                        error = None
-                    break
+                        fixed = SimpleNamespace(retrieve=lambda *_args, **_kwargs: hits)
+                        answers = ask(fixed, groq, row.question, args.top_k,
+                                      source=context, trace=trace).answers
+                except ProviderError as exc:
+                    if exc.code != "GROQ_INVALID_OUTPUT":
+                        raise ValueError(f"{exc.code} on {row.key}. Resume this report with --resume.") from exc
+                    error = exc.code
                 prediction = answers[0] if answers else None
                 em, f1 = score(prediction, row.targets) if not error else (0, 0.0)
                 any_em = max((score(answer, row.targets)[0] for answer in answers), default=em)
@@ -252,7 +256,7 @@ def run(args):
             raise ValueError("some case IDs were not found in the pinned split")
         summary = {
             group: {**counts, **{
-                metric: counts[metric] / counts["scored"] if counts["scored"] else None
+                metric: counts[metric] / counts["rows"] if counts["rows"] else None
                 for metric in ("em", "f1", "any_em")
             }}
             for group, counts in metrics.items()
@@ -286,6 +290,8 @@ def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--pin-passages", type=Path, help="Fail if initial ranking differs from this report")
+    parser.add_argument("--expand-neighbors", action="store_true", help="Append up to three adjacent chunks")
     parser.add_argument("--compare-to", type=Path, help="Compare with a completed compatible report")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--cases", type=Path, help="Replay case IDs from an existing JSONL report")

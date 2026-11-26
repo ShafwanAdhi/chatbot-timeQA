@@ -30,3 +30,14 @@ def test_closed_context_dense_recovers_a_lexical_miss():
     assert hit.passage.text == source.text
     assert hit.rank.dense_rank == 1
     assert hit.rank.bm25_rank is None
+from chronos.passages import Passage
+
+
+def test_neighbor_expansion_preserves_rank_and_document_version():
+    from chronos.retrieval import adjacent_passages
+
+    def passage(idx, version="v1"):
+        return Passage(f"{version}-{idx}", "doc", version, idx, str(idx), "", "", None)
+
+    pool = [passage(i) for i in range(7)] + [passage(2, "v2")]
+    assert adjacent_passages([pool[3], pool[1]], pool, 3) == [pool[2], pool[4], pool[0]]

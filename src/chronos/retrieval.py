@@ -40,6 +40,21 @@ def reciprocal_rank_fusion(bm25: list[str], dense: list[str]) -> list[Rank]:
     ))
 
 
+def adjacent_passages(ranked: list[Passage], pool: list[Passage], limit: int) -> list[Passage]:
+    positions = {(p.document_id, p.context_hash, p.chunk_index): p for p in pool}
+    seen = {p.passage_id for p in ranked}
+    result = []
+    for passage in ranked:
+        for offset in (-1, 1):
+            neighbor = positions.get((passage.document_id, passage.context_hash, passage.chunk_index + offset))
+            if neighbor is not None and neighbor.passage_id not in seen:
+                if len(result) >= limit:
+                    return result
+                seen.add(neighbor.passage_id)
+                result.append(neighbor)
+    return result
+
+
 def _dense_candidates(index, ids, query) -> list[str]:
     scores, rows = index.search(query, min(CANDIDATES + 1, len(ids)))
     if len(ids) > CANDIDATES and scores[0, CANDIDATES - 1] == scores[0, CANDIDATES]:
@@ -84,3 +99,8 @@ class HybridRetriever:
             dense = sorted(zip(-(vectors @ query[0]), passages))[:CANDIDATES]
             ranks = reciprocal_rank_fusion(lexical, [pid for _, pid in dense])
             return [Hit(passages[rank.passage_id], rank) for rank in ranks[:top_k]]
+
+    def expand_context(self, hits: list[Hit], source: SourceContext) -> list[Hit]:
+        with closed_context(source, Chunker(self.encoder.tokenizer)) as context:
+            neighbors = adjacent_passages([hit.passage for hit in hits], list(context.passages), 3)
+        return hits + [Hit(p, Rank(p.passage_id, None, None, 0.0)) for p in neighbors]
