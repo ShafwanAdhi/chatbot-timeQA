@@ -6,7 +6,9 @@ def test_timeqa_scoring_uses_best_reference_and_empty_answer():
     assert score(None, ()) == (1, 1)
     assert score(None, ("Chief of Staff",)) == (0, 0)
     assert score("Chief of Army", ("Chief of Staff",)) == (0, 2 / 3)
-    assert score("a", ()) == (0, 0)
+    assert score("a", ()) == (1, 1)
+    assert score(None, ("",)) == (1, 1)
+    assert score("!", ("Team",)) == (0, 0)
 
 
 def test_quota_wait_preserves_provider_retry_after():

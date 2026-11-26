@@ -65,13 +65,10 @@ def paired_scores(reference: list[dict], candidate: list[dict]) -> dict:
 
 
 def score(prediction: str | None, targets: tuple[str, ...]) -> tuple[int, float]:
-    if prediction is None or not targets:
-        empty_match = int(prediction is None and not targets)
-        return empty_match, float(empty_match)
-    pred = normalize_answer(prediction)
+    pred = normalize_answer(prediction or "")
     best = 0.0
     exact = 0
-    for target in targets:
+    for target in targets or ("",):
         gold = normalize_answer(target)
         exact |= int(pred == gold)
         left, right = pred.split(), gold.split()
