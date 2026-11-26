@@ -130,6 +130,11 @@ Keep at most three facts per passage.
 Return no facts if the passages lack supporting evidence."""
 
 
+RECOVERY_INSTRUCTION = """
+The answer_hint is an unverified search lead. Find quotes supporting or contradicting
+that entity and its dates. Ignore the hint if it lacks source evidence. Never use it as evidence."""
+
+
 def _restore_quote(text: str, quote: str) -> str | None:
     tokens = re.findall(r"\w+|[^\w\s]", quote)
     if not tokens:
@@ -242,7 +247,7 @@ def _grounds_fact(fact: TemporalFact, quote: str, source: Passage, antecedent: b
 def extract_facts(
     groq: Groq, passages: list[Passage], relation: str, *,
     subject: str | None = None, window: dict | None = None, review: list[GroundedFact] | None = None,
-    trace: list[dict] | None = None,
+    trace: list[dict] | None = None, answer_hint: str | None = None,
 ) -> list[GroundedFact]:
     sources = {}
     payload = []
@@ -257,12 +262,17 @@ def extract_facts(
             sources[span_id] = passage, start, end, boundaries[max(0, j - 2)][1], next_end
             spans.append({"source_id": span_id, "text": passage.text[start:end]})
         payload.append({"spans": spans})
-    batch = groq.structured(FactBatch, EXTRACTION_PROMPT, {
+    request = {
         "relation": relation_key(relation),
         "subject": subject,
         "requested_window": window,
         "passages": payload,
-    }, max_completion_tokens=2048)
+    }
+    prompt = EXTRACTION_PROMPT
+    if answer_hint:
+        request["answer_hint"] = answer_hint
+        prompt += RECOVERY_INSTRUCTION
+    batch = groq.structured(FactBatch, prompt, request, max_completion_tokens=2048)
     result = []
     for candidate in batch.facts:
         record = {"candidate": candidate.model_dump(), "decision": "invalid_time"}

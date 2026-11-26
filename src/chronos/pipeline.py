@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from chronos.extraction import extract_facts, relation_key, review_facts
-from chronos.llm import Groq, parse_query
+from chronos.llm import Groq, direct_answer, parse_query
 from chronos.reasoner import classify, reason
 from chronos.retrieval import HybridRetriever
 from chronos.temporal import normalize
@@ -46,10 +46,10 @@ def ask(
     decisions = [] if trace is not None else None
     if trace is not None:
         trace["candidate_decisions"] = decisions
-    facts = extract_facts(
-        groq, [hit.passage for hit in hits], query.relation, subject=query.subject,
-        window=query.model_dump(include={"operator", "start", "end"}), review=candidates, trace=decisions,
-    ) if hits else []
+    passages = [hit.passage for hit in hits]
+    window = query.model_dump(include={"operator", "start", "end"})
+    facts = extract_facts(groq, passages, query.relation, subject=query.subject, window=window,
+                          review=candidates, trace=decisions) if hits else []
     if trace is not None:
         trace["direct_fact_count"] = len(facts)
         trace["review_candidate_count"] = len(candidates)
@@ -83,6 +83,32 @@ def ask(
         facts.extend(approved)
         facts.sort(key=priority)
         result = reason(query, facts)
+    if trace is not None:
+        trace["answers_before_recovery"] = result.answers
+    if passages and not result.answers:
+        hint = (direct_answer(groq, question, passages) or "").strip()
+        if trace is not None:
+            trace["answer_hint"] = hint or None
+        if normalize(hint):
+            recovery, decisions = [], []
+            recovered = extract_facts(
+                groq, passages, query.relation, subject=query.subject, window=window,
+                review=recovery, trace=decisions, answer_hint=hint,
+            )
+            facts.extend(item for item in recovered if normalize(item.fact.object) == normalize(hint))
+            review = [
+                item for item in recovery + candidates
+                if normalize(item.fact.object) == normalize(hint)
+                and normalize(item.fact.subject) == normalize(query.subject)
+                and classify(overlap_query, item.fact) != "MISMATCH"
+                and (item.fact.polarity == "NEGATED" or classify(query, item.fact) == "MATCH")
+            ]
+            recovery_trace = {"candidate_decisions": decisions} if trace is not None else None
+            facts.extend(review_facts(groq, sorted(review, key=priority), trace=recovery_trace))
+            facts.sort(key=priority)
+            result = reason(query, facts)
+            if trace is not None:
+                trace["recovery"] = recovery_trace
     if trace is not None:
         trace["facts"] = [
             item.fact.model_dump() | {
