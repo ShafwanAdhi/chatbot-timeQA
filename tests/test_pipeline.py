@@ -84,5 +84,10 @@ def test_anchored_extraction_checks_source_time_and_verifier(
     assert answer.answers == ([expected] if expected else [])
     assert all(item.quote in text and item.passage_id == "p" for item in answer.evidence)
     assert calls == ["TemporalQuery", "AnchoredBatch"] + ([] if verdict == "skip" else ["FactReview"])
+    record = trace["candidate_decisions"][0]
+    if "fact" in record:
+        anchor = record["anchors"]["start"]
+        quote = record["fact"]["quote"]
+        assert quote[anchor["offset"]:].startswith(anchor["text"])
     if verdict == "time":
         assert trace["review"][0]["reason"] == "time"

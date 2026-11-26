@@ -100,6 +100,6 @@ def extract_anchored(groq, passages: list[Passage], question: str, query: Tempor
         for field, mark in (("start", start_mark), ("end", end_mark)):
             if mark:
                 anchors[field] = {"offset": mark[2] - quote_start, "text": mark[1]}
-        record.update(decision="review_candidate", fact=fact.model_dump())
+        record.update(decision="review_candidate", fact=fact.model_dump(), anchors=anchors)
         result.append(GroundedFact(fact, passage, False, quote, anchors))
     return result
