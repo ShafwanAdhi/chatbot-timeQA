@@ -244,13 +244,15 @@ def test_review_preserves_quote_and_cannot_reinstate_missing_dates():
         "kind": "POINT", "start": "2001", "end": None, "polarity": "AFFIRMED", "quote": quote,
     }
     replies = iter([completion({"facts": [raw, raw | {"start": "2002"}]}),
-                    completion({"supported": [1, 2]})])
+                    completion({"supported": [1, 2], "rejected": []})])
     with httpx.Client(transport=httpx.MockTransport(lambda _: next(replies))) as client:
         groq = Groq("key", client)
         candidates = []
         assert extract_facts(groq, [passage], "employer", review=candidates) == []
-        hit, = review_facts(groq, candidates)
+        trace = {}
+        hit, = review_facts(groq, candidates, trace=trace)
         assert hit.fact.quote == quote and hit.fact.start == "2001"
+        assert trace["review"][0]["reason"] == "supported"
 
 
 def test_quote_restores_punctuation_spacing_without_accepting_changed_words():
