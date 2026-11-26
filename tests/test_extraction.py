@@ -1,10 +1,26 @@
 import httpx
 import pytest
 
-from chronos.extraction import extract_facts, review_facts
+from chronos.extraction import CLAUSE_BREAK, extract_facts, review_facts
 from chronos.llm import Groq
 from chronos.passages import Passage
+from chronos.temporal import date_mentions
 from test_llm import completion
+
+
+@pytest.mark.parametrize("name", ["Jerre S. Williams", "Jerre S . Williams"])
+def test_chair_entries_keep_initials_and_separate_neighbors(name):
+    entry = f"{name} ( 1968\u20131970 )"
+    assert CLAUSE_BREAK.split(f"Chairmen . - {entry} - Roger C . Cramton ( 1970 ) . Next sentence.") == [
+        "Chairmen .", entry, "Roger C . Cramton ( 1970 ) .", "Next sentence.",
+    ]
+
+
+def test_tokenized_comma_preserves_day_and_source_offsets():
+    text = "The hearing started on March 24 , 2014 ."
+    value, start, end = next(date_mentions(text))
+    assert (value, text[start:end]) == ("2014-03-24", "March 24 , 2014")
+    assert list(date_mentions("February 30 , 2014")) == []
 
 
 def test_grounding_restores_exact_text_and_rejects_invented_evidence():

@@ -27,7 +27,7 @@ MONTH = "|".join(sorted(MONTHS, key=len, reverse=True))
 DATE_TEXT = re.compile(
     rf"(?<!\w)(?:(?P<range_start>[0-9]{{4}})\s*[\u2013\u2014]\s*(?P<range_end>[0-9]{{2}})|"
     rf"\d{{4}}(?:-\d{{2}}(?:-\d{{2}})?)|"
-    rf"(?:\d{{1,2}}\s+)?(?:{MONTH})\.?\s+(?:\d{{1,2}},?\s+)?\d{{4}}|\d{{4}})(?!\w)",
+    rf"(?:\d{{1,2}}\s+)?(?:{MONTH})\.?\s+(?:\d{{1,2}}(?:\s*,\s*|\s+))?\d{{4}}|\d{{4}})(?!\w)",
     re.IGNORECASE,
 )
 

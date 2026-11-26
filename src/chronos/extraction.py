@@ -31,7 +31,10 @@ RELATION_CUES = {
     "named_after": r"was named after|is named after",
     "located_in": r"was located in|is located in|was in|is in",
 }
-CLAUSE_BREAK = re.compile(r";\s*|(?<=[.!?])\s+(?=[A-Z])")
+CLAUSE_BREAK = re.compile(
+    r";\s*|(?<=[.)])\s+-\s+(?=[A-Z])|"
+    r"(?<=[.!?])(?<!\b[A-Z]\.)(?<!\b[A-Z] \.)\s+(?=[A-Z])"
+)
 NEGATION = re.compile(r"\b(?:not|never|no|neither)\b")
 INDIRECT = re.compile(r"\b(?:who|which|denied|claimed|said|would|might|planned|expected)\b", re.I)
 
