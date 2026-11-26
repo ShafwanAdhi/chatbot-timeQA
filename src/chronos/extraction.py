@@ -36,7 +36,8 @@ CLAUSE_BREAK = re.compile(
     r"(?<=[.!?])(?<!\b[A-Z]\.)(?<!\b[A-Z] \.)\s+(?=[A-Z])"
 )
 NEGATION = re.compile(r"\b(?:not|never|no|neither)\b")
-INDIRECT = re.compile(r"\b(?:who|which|denied|claimed|said|would|might|planned|expected)\b", re.I)
+NON_ASSERTIVE = r"denied|claimed|said|would|might|planned|expected"
+INDIRECT = re.compile(rf"\b(?:who|which|{NON_ASSERTIVE})\b", re.I)
 
 
 def relation_key(text: str) -> str:
@@ -227,7 +228,7 @@ def extract_facts(
             continue
         quote_start = span_text.index(quote)
         prefix = span_text[:quote_start]
-        if INDIRECT.search(prefix) or NEGATION.search(normalize(prefix)):
+        if re.search(rf"\b(?:{NON_ASSERTIVE})\b", prefix, re.I) or NEGATION.search(normalize(prefix)):
             record["decision"] = "unsupported_clause"
             continue
         exact_time = _grounds_time(fact, quote)

@@ -44,6 +44,19 @@ def test_coordinated_dates_must_support_the_same_object(text, quote, obj, accept
     assert [claim.fact.quote for claim in waiting] == ([text] if accepted else [])
 
 
+def test_dated_office_in_an_affirmative_relative_clause_reaches_review():
+    quote = "Minister for Industry and Energy from March 1982 to December 1982"
+    text = f"Albert Reynolds was a politician who served as Taoiseach from 1992 to 1994 , {quote} ."
+    passage = Passage("p", "wiki:Albert_Reynolds", "c", 0, text, "hash", "idx", None)
+    raw = dict(source_id="1", subject="Albert Reynolds", object="Minister for Industry and Energy",
+               relation="position_held", kind="INTERVAL", start="1982-03", end="1982-12",
+               polarity="AFFIRMED", quote=quote)
+    waiting = []
+    with httpx.Client(transport=httpx.MockTransport(lambda _: completion({"facts": [raw]}))) as client:
+        extract_facts(Groq("key", client), [passage], "position_held", review=waiting)
+    assert [claim.fact.quote for claim in waiting] == [quote]
+
+
 def test_grounding_restores_exact_text_and_rejects_invented_evidence():
     text = "Carl Eric Almgren\n served as Chief of the Defence Staff from 1961 to 1967."
     passage = Passage("p1", "d", "context", 0, text, "hash", "idx", None)
