@@ -76,7 +76,8 @@ def paired_scores(reference: list[dict], candidate: list[dict], *,
     result = {}
     for level in ("all", "easy", "hard"):
         group = [(a, b) for a, b in pairs if level == "all" or a["id"][1] == level]
-        scored = [(a, b) for a, b in group if a["error"] is None and b["error"] is None]
+        scored = [(a, b) for a, b in group
+                  if all(row["error"] in (None, "GROQ_INVALID_OUTPUT") for row in (a, b))]
         result[level] = {"paired": len(scored), "excluded_provider_errors": len(group) - len(scored)}
         for i, name in enumerate(("reference", "candidate")):
             for metric in ("em", "f1"):
@@ -158,7 +159,7 @@ def run(args):
             for line in report:
                 row = json.loads(line)
                 if row["kind"] == "result":
-                    pinned[tuple(row["id"])] = row["ranked_passages"]
+                    pinned[tuple(row["id"])] = row.get("base_passage_hash") or ranked_passage_hash(row["ranked_passages"])
     prompt = DIRECT_PROMPT if args.method == "e1" else QUERY_PROMPT + EXTRACTION_PROMPT + REVIEW_PROMPT
     metadata = {
         "kind": "manifest", "revision": check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
@@ -241,7 +242,7 @@ def run(args):
                 context = project_context(row)
                 hits = retriever.retrieve(row.question, args.top_k, source=context)
                 base_ids = [hit.passage.passage_id for hit in hits]
-                if args.pin_passages and base_ids != pinned.get(row.key):
+                if args.pin_passages and ranked_passage_hash(base_ids) != pinned.get(row.key):
                     raise ValueError(f"ranked passages differ from pinned report for {row.key}")
                 if args.expand_neighbors:
                     hits = retriever.expand_context(hits, context)
@@ -307,8 +308,9 @@ def run(args):
             if reference_manifest.get(field) != metadata[field]:
                 raise ValueError(f"paired reports disagree on {field}")
         compare_neighbors = reference_manifest.get("expand_neighbors", False) != args.expand_neighbors
-        if compare_neighbors and reference_manifest.get("method") != args.method:
-            raise ValueError("neighbor ablation requires the same method")
+        if compare_neighbors and any(reference_manifest.get(field) != metadata[field]
+                                     for field in ("method", "prompt_hash", "revision")):
+            raise ValueError("neighbor ablation requires the same method, prompts, and revision")
         print(json.dumps({"kind": "paired", **paired_scores(
             reference, candidate, include_ci=True, compare_neighbors=compare_neighbors,
         )}, indent=2), flush=True)

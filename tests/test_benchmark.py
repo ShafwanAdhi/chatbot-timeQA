@@ -42,3 +42,11 @@ def test_page_bootstrap_keeps_questions_from_same_page_together():
         (["dev", "hard", "/wiki/B#0"], 0, 0),
     ]
     assert page_bootstrap(pairs) == [0.0, 0.0]
+
+
+def test_paired_scores_count_model_output_failure_as_a_miss():
+    row = dict(id=["dev", "easy", "/wiki/A#0"], passage_hash="same", em=1, f1=1.0, error=None)
+    invalid = row | dict(em=0, f1=0.0, error="GROQ_INVALID_OUTPUT")
+    report = paired_scores([row], [invalid], include_ci=True)
+    assert report["all"]["paired"] == 1
+    assert report["all"]["delta_em_ci95"] == [-1.0, -1.0]

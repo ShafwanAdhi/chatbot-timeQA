@@ -28,6 +28,22 @@ def test_adjacent_match_evidence_requires_linked_date_and_verifier(second, year,
     assert [item.fact.quote for item in waiting] == ([quote] if eligible else [])
 
 
+def test_verifier_rejection_blocks_date_from_another_match():
+    quote = "Alice scored in a match in 2011. AIK won a different match."
+    passage = Passage("p", "d", "c", 0, quote, "hash", "idx", None)
+    raw = dict(source_id="1.1", subject="Alice", relation="played_for", object="AIK",
+               kind="POINT", start="2011", end=None, polarity="AFFIRMED", quote=quote)
+    replies = iter([completion({"facts": [raw]}),
+                    completion({"supported": [1], "rejected": [{"id": 1, "reason": "relation"}]})])
+    with httpx.Client(transport=httpx.MockTransport(lambda _: next(replies))) as client:
+        groq = Groq("key", client)
+        waiting, trace = [], {}
+        assert extract_facts(groq, [passage], "played_for", review=waiting) == []
+        assert len(waiting) == 1
+        assert review_facts(groq, waiting, trace=trace) == []
+        assert trace["review"][0]["reason"] == "relation"
+
+
 @pytest.mark.parametrize("name", ["Jerre S. Williams", "Jerre S . Williams"])
 def test_chair_entries_keep_initials_and_separate_neighbors(name):
     entry = f"{name} ( 1968\u20131970 )"
