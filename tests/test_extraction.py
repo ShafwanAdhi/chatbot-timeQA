@@ -8,6 +8,26 @@ from chronos.temporal import date_mentions
 from test_llm import completion
 
 
+@pytest.mark.parametrize(("second", "year", "eligible"), [
+    ("AIK won the match and Alice was named player of the match.", "2011", True),
+    ("AIK won a different match in 2012.", "2011", False),
+    ("AIK won the match and Alice was named player of the match.", "2011-02", False),
+    ("AIK denied that Alice played in the match.", "2011", False),
+])
+def test_adjacent_match_evidence_requires_linked_date_and_verifier(second, year, eligible):
+    first = "Alice was selected to play in the first home game of the 2011 season."
+    quote = f"{first} {second}"
+    passage = Passage("p", "d", "c", 0, quote, "hash", "idx", None)
+    candidate = dict(source_id="1.1", subject="Alice", relation="played_for", object="AIK",
+                     kind="POINT", start=year, end=None, polarity="AFFIRMED", quote=quote)
+    waiting = []
+    with httpx.Client(transport=httpx.MockTransport(
+        lambda _: completion({"facts": [candidate]})
+    )) as client:
+        assert extract_facts(Groq("key", client), [passage], "played_for", review=waiting) == []
+    assert [item.fact.quote for item in waiting] == ([quote] if eligible else [])
+
+
 @pytest.mark.parametrize("name", ["Jerre S. Williams", "Jerre S . Williams"])
 def test_chair_entries_keep_initials_and_separate_neighbors(name):
     entry = f"{name} ( 1968\u20131970 )"
