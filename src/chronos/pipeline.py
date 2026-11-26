@@ -4,7 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from chronos.extraction import extract_facts, relation_key, review_facts
+from chronos.anchored import extract_anchored
+from chronos.extraction import TemporalFact, extract_facts, relation_key, review_facts
 from chronos.llm import Groq, direct_answer, parse_query
 from chronos.reasoner import classify, reason
 from chronos.retrieval import HybridRetriever
@@ -31,6 +32,7 @@ class Answer(BaseModel):
 def ask(
     retriever: HybridRetriever, groq: Groq, question: str, top_k: int = 5,
     *, source: SourceContext | None = None, trace: dict | None = None,
+    fact_strategy: Literal["legacy", "anchored"] = "legacy",
 ) -> Answer:
     mode = "closed_context" if source is not None else "corpus_rag"
     query = parse_query(groq, question)
@@ -48,8 +50,15 @@ def ask(
         trace["candidate_decisions"] = decisions
     passages = [hit.passage for hit in hits]
     window = query.model_dump(include={"operator", "start", "end"})
-    facts = extract_facts(groq, passages, query.relation, subject=query.subject, window=window,
-                          review=candidates, trace=decisions) if hits else []
+    facts = []
+    if hits and fact_strategy == "anchored":
+        candidates = extract_anchored(groq, passages, question, query, trace=decisions)
+        for record in decisions or []:
+            if "fact" in record:
+                record["temporal_match"] = classify(query, TemporalFact.model_validate(record["fact"]))
+    elif hits:
+        facts = extract_facts(groq, passages, query.relation, subject=query.subject, window=window,
+                              review=candidates, trace=decisions)
     if trace is not None:
         trace["direct_fact_count"] = len(facts)
         trace["review_candidate_count"] = len(candidates)
@@ -85,7 +94,7 @@ def ask(
         result = reason(query, facts)
     if trace is not None:
         trace["answers_before_recovery"] = result.answers
-    if passages and not result.answers:
+    if fact_strategy == "legacy" and passages and not result.answers:
         hint = (direct_answer(groq, question, passages) or "").strip()
         if trace is not None:
             trace["answer_hint"] = hint or None

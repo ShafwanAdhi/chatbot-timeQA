@@ -110,8 +110,9 @@ def select_rows(raw_dir, source, limit, seed, *, cases=None, excluded_pages=()):
 def run(args):
     import httpx
 
+    from chronos.anchored import ANCHORED_PROMPT
     from chronos.embeddings import E5Encoder, MODEL, MODEL_REVISION
-    from chronos.extraction import EXTRACTION_PROMPT, RECOVERY_INSTRUCTION, REVIEW_PROMPT
+    from chronos.extraction import ANCHOR_REVIEW_INSTRUCTION, EXTRACTION_PROMPT, RECOVERY_INSTRUCTION, REVIEW_PROMPT
     from chronos.llm import DEFAULT_MODEL, QUERY_PROMPT, Groq, ProviderError
     from chronos.pipeline import ask
     from chronos.retrieval import HybridRetriever
@@ -151,6 +152,8 @@ def run(args):
     prompt = DIRECT_PROMPT if args.method == "e1" else (
         QUERY_PROMPT + EXTRACTION_PROMPT + REVIEW_PROMPT + DIRECT_PROMPT + RECOVERY_INSTRUCTION
     )
+    if args.method == "e3" and args.fact_strategy == "anchored":
+        prompt = QUERY_PROMPT + ANCHORED_PROMPT + REVIEW_PROMPT + ANCHOR_REVIEW_INSTRUCTION
     metadata = {
         "kind": "manifest", "revision": check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "dataset_revision": REVISION, "sources": hashes, "split": args.split, "seed": args.seed,
@@ -162,6 +165,7 @@ def run(args):
         "case_filter": "include" if args.cases else "exclude_pages" if case_file else None,
         "pinned_passages": sha256(args.pin_passages.read_bytes()).hexdigest() if args.pin_passages else None,
         "expand_neighbors": args.expand_neighbors,
+        "fact_strategy": args.fact_strategy if args.method == "e3" else None,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     metrics = {"all": Counter(), "easy": Counter(), "hard": Counter()}
@@ -246,7 +250,7 @@ def run(args):
                     else:
                         fixed = SimpleNamespace(retrieve=lambda *_args, **_kwargs: hits)
                         answers = ask(fixed, groq, row.question, args.top_k,
-                                      source=context, trace=trace).answers
+                                      source=context, trace=trace, fact_strategy=args.fact_strategy).answers
                 except ProviderError as exc:
                     if exc.code != "GROQ_INVALID_OUTPUT":
                         raise ValueError(f"{exc.code} on {row.key}. Resume this report with --resume.") from exc
@@ -309,6 +313,7 @@ def run(args):
 def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--split", choices=("train", "dev", "test"), default="dev")
     parser.add_argument("--method", choices=("e1", "e3"), default="e3")
+    parser.add_argument("--fact-strategy", choices=("legacy", "anchored"), default="legacy")
     parser.add_argument("--limit-per-level", type=int)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--top-k", type=int, default=5)

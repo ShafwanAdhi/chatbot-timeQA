@@ -93,6 +93,7 @@ class GroundedFact:
     passage: Passage
     direct: bool = True
     review_context: str = ""
+    anchors: dict | None = None
 
 
 EXTRACTION_PROMPT = """Extract facts for the requested relation from supplied passages.
@@ -373,6 +374,10 @@ Read "served as [role] from [date] and [date]" as a period only if both dates mo
 For played_for, signing or joining alone is insufficient evidence.
 Abstain for unclear or contradictory evidence. Do not answer a question or amend facts."""
 
+ANCHOR_REVIEW_INSTRUCTION = """
+Check the designated relation span and the source date fragments at their offsets
+in the quote. Verify that each date bounds this claim and not another claim."""
+
 
 def review_facts(
     groq: Groq, candidates: list[GroundedFact], *, trace: dict | None = None,
@@ -381,7 +386,8 @@ def review_facts(
     for item in candidates:
         fact = item.fact
         key = (item.passage.passage_id, normalize(fact.subject), normalize(fact.object),
-               fact.polarity, fact.quote, fact.start, fact.end, item.review_context)
+               fact.polarity, fact.quote, fact.start, fact.end, item.review_context,
+               repr(item.anchors))
         unique.setdefault(key, item)
     ranked = list(unique.values())[:6]
     if not ranked:
@@ -393,7 +399,10 @@ def review_facts(
             "page": item.passage.source_url,
             "surrounding": item.review_context or item.fact.quote,
         })
-    reviewed = groq.structured(FactReview, REVIEW_PROMPT, {"claims": claims})
+        if item.anchors:
+            claims[-1]["anchors"] = item.anchors
+    prompt = REVIEW_PROMPT + (ANCHOR_REVIEW_INSTRUCTION if any(item.anchors for item in ranked) else "")
+    reviewed = groq.structured(FactReview, prompt, {"claims": claims})
     rejected = {item.id: item.reason for item in reviewed.rejected}
     approved = set(reviewed.supported) - rejected.keys()
     if trace is not None:

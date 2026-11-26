@@ -31,3 +31,58 @@ def test_answer_proposal_needs_source_and_temporal_match(date):
                  SimpleNamespace(structured=structured), "Who did Alice play for in 2011?")
     assert answer.answers == (["AIK"] if date == "2011" else [])
     assert [item.quote for item in answer.evidence] == ([quote] if date == "2011" else [])
+
+
+@pytest.mark.parametrize(("subject", "relation", "question", "start", "end", "text", "claim", "verdict", "expected"), [
+    ("Alice", "played_for", "Who did Alice play for from 2011 to 2013?", "2011", "2013",
+     "Alice started in the first home game of the 2011 season. AIK won the match.",
+     ("AIK", "POINT", "1.1", "1.2", "1.1.1", None), None, "AIK"),
+    ("Robin Millhouse", "position_held", "What position did Robin Millhouse take after Feb 2014?", "2014-02", None,
+     "Robin Millhouse served as judge of High Court of Tuvalu from February 2014 and March 2015.",
+     ("judge of High Court of Tuvalu", "INTERVAL", "1.1", None, "1.1.1", "1.1.2"), None,
+     "judge of High Court of Tuvalu"),
+    ("Ali Ahamada", "played_for", "Who did Ali Ahamada play for in Sep 2017?", "2017-09", None,
+     "Ali Ahamada was the Comoros first choice goalkeeper throughout 2017.",
+     ("Comoros", "THROUGHOUT_YEAR", "1.1", None, "1.1.1", None), None, "Comoros"),
+    ("Brownson", "employer", "Who did Brownson work for in 1947?", "1947", None,
+     "The CMR dissolved in 1947. Brownson then became secretary for the SCTI.",
+     ("SCTI", "POINT", "1.2", "1.1", "1.1.1", None), "time", None),
+    ("Mato Neretljak", "played_for", "Who did Mato Neretljak play for in Feb 2000?", "2000-02", None,
+     "In 2000, Mato Neretljak transferred to NK Osijek for which he played until 2002.",
+     ("NK Osijek", "INTERVAL", "1.1", None, "1.1.1", "1.1.2"), "skip", None),
+    ("Alice", "played_for", "Who did Alice play for in 2011?", "2011", None,
+     "Alice went home in 2011. Alice took a walk. Alice played for AIK.",
+     ("AIK", "POINT", "1.3", "1.1", "1.1.1", None), "skip", None),
+])
+def test_anchored_extraction_checks_source_time_and_verifier(
+    subject, relation, question, start, end, text, claim, verdict, expected,
+):
+    obj, kind, relation_span, adjacent_span, start_ref, end_ref = claim
+    passage = Passage("p", "d", "c", 0, text, "", "", None)
+    calls = []
+
+    def structured(schema, prompt, payload, **kwargs):
+        name = schema.__name__
+        calls.append(name)
+        if name == "TemporalQuery":
+            operator = "BETWEEN" if end else "AFTER" if " after " in question else "AT"
+            return schema.model_validate(dict(subject=subject, relation=relation, operator=operator,
+                                              start=start, end=end, coverage="ANY", anchors=[]))
+        if name == "AnchoredBatch":
+            assert payload["question"] == question
+            assert payload["spans"][0]["dates"][0]["id"] == "1.1.1"
+            return schema.model_validate({"claims": [dict(object=obj, kind=kind, polarity="AFFIRMED",
+                relation_span=relation_span, adjacent_span=adjacent_span, start_ref=start_ref, end_ref=end_ref)]})
+        assert name == "FactReview" and verdict != "skip"
+        assert payload["claims"][0]["anchors"]["start"]
+        return schema.model_validate({"supported": [] if verdict else [1],
+                                      "rejected": [{"id": 1, "reason": verdict}] if verdict else []})
+
+    trace = {}
+    answer = ask(SimpleNamespace(retrieve=lambda *a, **kw: [SimpleNamespace(passage=passage)]),
+                 SimpleNamespace(structured=structured), question, fact_strategy="anchored", trace=trace)
+    assert answer.answers == ([expected] if expected else [])
+    assert all(item.quote in text and item.passage_id == "p" for item in answer.evidence)
+    assert calls == ["TemporalQuery", "AnchoredBatch"] + ([] if verdict == "skip" else ["FactReview"])
+    if verdict == "time":
+        assert trace["review"][0]["reason"] == "time"
