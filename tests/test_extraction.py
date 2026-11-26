@@ -45,6 +45,24 @@ def test_explicit_span_cues_preserve_time_and_relation(text, obj, relation, star
     assert [item.fact.quote for item in waiting] == ([text] if eligible else [])
 
 
+@pytest.mark.parametrize(("quote", "relation", "obj", "start", "end", "expected"), [
+    ("He served as a judge of High Court of Tuvalu from February 2014 and March 2015.",
+     "position_held", "High Court of Tuvalu", "2014-02", "2015-03", "judge of High Court of Tuvalu"),
+    ("He returned to Sillery, and was in charge of that mission centre for eight years (1642\u201349).",
+     "worked_in", "Sillery mission centre", "1642", "1649", "Sillery"),
+    ("He returned to Sillery, and his colleague was in charge of that mission centre (1642\u201349).",
+     "worked_in", "Sillery mission centre", "1642", "1649", None),
+])
+def test_source_can_restore_a_candidate_label_for_review(quote, relation, obj, start, end, expected):
+    passage = Passage("p", "d", "c", 0, quote, "hash", "idx", None)
+    raw = dict(source_id="1", subject="Alice", object=obj, relation=relation, kind="INTERVAL",
+               start=start, end=end, polarity="AFFIRMED", quote=quote)
+    waiting = []
+    with httpx.Client(transport=httpx.MockTransport(lambda _: completion({"facts": [raw]}))) as client:
+        assert not extract_facts(Groq("key", client), [passage], relation, review=waiting)
+    assert [item.fact.object for item in waiting] == ([expected] if expected else [])
+
+
 @pytest.mark.parametrize(("text", "quote", "obj", "accepted"), [
     ("Schmid was awarded the International Master title in 1951 , and the Grandmaster title in 1959 .",
      "Schmid was awarded the International Master title in 1951 , and the Grandmaster title in 1959 .",

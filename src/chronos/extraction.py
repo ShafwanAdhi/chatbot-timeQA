@@ -171,7 +171,7 @@ def _reviewable_period(fact: TemporalFact, quote: str) -> bool:
         return (start, end) == (fact.start, fact.end) and (
             re.search(rf"\bserved as (?:a |an |the )?{obj} from$", normalize(quote[:first])) is not None
             and quote[first_end:second].strip().casefold() == "and"
-            and re.match(r"^\s*(?:[.,;]|$)", quote[second_end:]) is not None
+            and re.fullmatch(r"\s*\.?\s*", quote[second_end:]) is not None
         )
     if relation == "played_for" and len(mentions) == 1:
         year, start, _ = mentions[0]
@@ -180,6 +180,25 @@ def _reviewable_period(fact: TemporalFact, quote: str) -> bool:
                       normalize(quote[:start])) is not None
         )
     return False
+
+
+def _source_object(fact: TemporalFact, quote: str) -> str:
+    # ponytail: restore labels only for attested constructions; broader coreference needs review.
+    relation = relation_key(fact.relation)
+    obj = normalize(fact.object)
+    if relation == "position_held":
+        role = re.search(r"\bserved as (?:an? |the )?([^,;.]+?)\s+from\b", quote, re.I)
+        if role and normalize(role[1]).endswith(" of " + obj):
+            return role[1].strip()
+    if relation == "worked_in":
+        for place in re.finditer(
+            r"\breturned (?:the following year )?to ([^,;.]+),\s+and was in charge of that mission cent(?:re|er)\b",
+            quote, re.I,
+        ):
+            name = place[1].strip()
+            if obj in {normalize(name) + " mission centre", normalize(name) + " mission center"}:
+                return name
+    return fact.object
 
 
 def _grounds_fact(fact: TemporalFact, quote: str, source: Passage, antecedent: bool = False) -> bool:
@@ -262,6 +281,11 @@ def extract_facts(
         if re.search(rf"\b(?:{NON_ASSERTIVE})\b", prefix, re.I) or NEGATION.search(normalize(prefix)):
             record["decision"] = "unsupported_clause"
             continue
+        obj = _source_object(fact, quote)
+        resolved_object = obj != fact.object
+        if resolved_object:
+            record["resolved_object"] = obj
+            fact = fact.model_copy(update={"object": obj})
         exact_time = _grounds_time(fact, quote)
         # ponytail: handle coordinated object/date pairs; richer syntax needs scoped evidence review.
         coordinated_time = not exact_time and any(
@@ -284,7 +308,7 @@ def extract_facts(
                                      and not re.search(r"\bplayed\b", quote, re.I)):
             record["decision"] = "unsupported_clause"
             continue
-        direct = exact_time and _grounds_fact(fact, quote, source, antecedent)
+        direct = not resolved_object and exact_time and _grounds_fact(fact, quote, source, antecedent)
         if antecedent and direct:
             quote = source.text[previous_start:source.text.index(quote, start, end) + len(quote)]
         entry = GroundedFact(
