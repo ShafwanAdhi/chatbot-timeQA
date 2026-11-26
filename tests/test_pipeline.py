@@ -70,9 +70,12 @@ def test_anchored_extraction_checks_source_time_and_verifier(
                                               start=start, end=end, coverage="ANY", anchors=[]))
         if name == "AnchoredBatch":
             assert payload["question"] == question
-            assert payload["spans"][0]["dates"][0]["id"] == "1.1.1"
+            assert payload["spans"][0]["dates"][0]["id"] == 1
+            span_ids = {"1.1": 1, "1.2": 2, "1.3": 3, None: None}
+            date_ids = {"1.1.1": 1, "1.1.2": 2, None: None}
             return schema.model_validate({"claims": [dict(object=obj, kind=kind, polarity="AFFIRMED",
-                relation_span=relation_span, adjacent_span=adjacent_span, start_ref=start_ref, end_ref=end_ref)]})
+                relation_span_id=span_ids[relation_span], adjacent_span_id=span_ids[adjacent_span],
+                start_date_id=date_ids[start_ref], end_date_id=date_ids[end_ref])]})
         assert name == "FactReview" and verdict != "skip"
         assert payload["claims"][0]["anchors"]["start"]
         return schema.model_validate({"supported": [] if verdict else [1],
