@@ -1,6 +1,7 @@
 import numpy as np
 
-from chronos.retrieval import HybridRetriever, reciprocal_rank_fusion
+from chronos.passages import Passage
+from chronos.retrieval import HybridRetriever, adjacent_passages, reciprocal_rank_fusion
 from chronos.timeqa import SourceContext
 from test_passages import word_tokenizer
 
@@ -30,12 +31,7 @@ def test_closed_context_dense_recovers_a_lexical_miss():
     assert hit.passage.text == source.text
     assert hit.rank.dense_rank == 1
     assert hit.rank.bm25_rank is None
-from chronos.passages import Passage
-
-
 def test_neighbor_expansion_preserves_rank_and_document_version():
-    from chronos.retrieval import adjacent_passages
-
     def passage(idx, version="v1"):
         return Passage(f"{version}-{idx}", "doc", version, idx, str(idx), "", "", None)
 

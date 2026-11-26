@@ -43,13 +43,35 @@ def ranked_passage_hash(ids: list[str]) -> str:
     return sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest()
 
 
-def paired_scores(reference: list[dict], candidate: list[dict]) -> dict:
+def page_bootstrap(pairs: list[tuple[list[str], float, float]]) -> list[float] | None:
+    import numpy as np
+
+    deltas, sizes = Counter(), Counter()
+    for (_, _, idx), reference, candidate in pairs:
+        page = idx.partition("#")[0]
+        deltas[page] += candidate - reference
+        sizes[page] += 1
+    if not sizes:
+        return None
+    counts = np.array(list(sizes.values()))
+    differences = np.array([deltas[page] for page in sizes])
+    rng = np.random.default_rng(42)
+    samples = []
+    for _ in range(2000):
+        draw = rng.integers(len(counts), size=len(counts))
+        samples.append(differences[draw].sum() / counts[draw].sum())
+    return np.quantile(samples, [0.025, 0.975]).tolist()
+
+
+def paired_scores(reference: list[dict], candidate: list[dict], *,
+                  include_ci: bool = False, compare_neighbors: bool = False) -> dict:
     left = {tuple(row["id"]): row for row in reference}
     right = {tuple(row["id"]): row for row in candidate}
     if len(left) != len(reference) or len(right) != len(candidate) or left.keys() != right.keys():
         raise ValueError("paired reports require identical, unique case IDs")
     pairs = [(row, right[key]) for key, row in left.items()]
-    if any(a["passage_hash"] != b["passage_hash"] for a, b in pairs):
+    hash_key = "base_passage_hash" if compare_neighbors else "passage_hash"
+    if any(a.get(hash_key, a["passage_hash"]) != b.get(hash_key, b["passage_hash"]) for a, b in pairs):
         raise ValueError("paired reports require identical ranked passages")
     result = {}
     for level in ("all", "easy", "hard"):
@@ -60,6 +82,11 @@ def paired_scores(reference: list[dict], candidate: list[dict]) -> dict:
             for metric in ("em", "f1"):
                 result[level][f"{name}_{metric}"] = (
                     sum(pair[i][metric] for pair in scored) / len(scored) if scored else None
+                )
+        if include_ci:
+            for metric in ("em", "f1"):
+                result[level][f"delta_{metric}_ci95"] = page_bootstrap(
+                    [(a["id"], a[metric], b[metric]) for a, b in scored]
                 )
     return result
 
@@ -213,7 +240,8 @@ def run(args):
                 answers, error = [], None
                 context = project_context(row)
                 hits = retriever.retrieve(row.question, args.top_k, source=context)
-                if args.pin_passages and [hit.passage.passage_id for hit in hits] != pinned.get(row.key):
+                base_ids = [hit.passage.passage_id for hit in hits]
+                if args.pin_passages and base_ids != pinned.get(row.key):
                     raise ValueError(f"ranked passages differ from pinned report for {row.key}")
                 if args.expand_neighbors:
                     hits = retriever.expand_context(hits, context)
@@ -246,6 +274,7 @@ def run(args):
                     "answers": answers, "em": em, "f1": f1, "error": error,
                     "any_em": any_em, "ranked_passages": passage_ids,
                     "passage_hash": ranked_passage_hash(passage_ids),
+                    "base_passage_hash": ranked_passage_hash(base_ids),
                     "answer_in_passages": answer_in_passages, "provider": dict(usage),
                     "elapsed_seconds": round(monotonic() - started, 3), **trace,
                 })
@@ -277,7 +306,12 @@ def run(args):
         for field in ("dataset_revision", "sources", "split", "mode", "model", "embedding_revision", "top_k"):
             if reference_manifest.get(field) != metadata[field]:
                 raise ValueError(f"paired reports disagree on {field}")
-        print(json.dumps({"kind": "paired", **paired_scores(reference, candidate)}, indent=2), flush=True)
+        compare_neighbors = reference_manifest.get("expand_neighbors", False) != args.expand_neighbors
+        if compare_neighbors and reference_manifest.get("method") != args.method:
+            raise ValueError("neighbor ablation requires the same method")
+        print(json.dumps({"kind": "paired", **paired_scores(
+            reference, candidate, include_ci=True, compare_neighbors=compare_neighbors,
+        )}, indent=2), flush=True)
 
 
 def configure(parser: argparse.ArgumentParser) -> None:

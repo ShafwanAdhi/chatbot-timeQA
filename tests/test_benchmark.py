@@ -31,3 +31,14 @@ def test_paired_scores_exclude_provider_failure_from_both_methods():
         "paired": 1, "excluded_provider_errors": 1, "reference_em": 1.0, "candidate_em": 0.0,
         "reference_f1": 1.0, "candidate_f1": 0.0,
     }
+
+
+def test_page_bootstrap_keeps_questions_from_same_page_together():
+    from chronos.benchmark import page_bootstrap
+
+    pairs = [
+        (["dev", "easy", "/wiki/A#0"], 0, 1),
+        (["dev", "hard", "/wiki/A#1"], 1, 0),
+        (["dev", "hard", "/wiki/B#0"], 0, 0),
+    ]
+    assert page_bootstrap(pairs) == [0.0, 0.0]
