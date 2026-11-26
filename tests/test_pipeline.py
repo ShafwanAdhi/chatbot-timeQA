@@ -53,6 +53,16 @@ def test_answer_proposal_needs_source_and_temporal_match(date):
     ("Alice", "played_for", "Who did Alice play for in 2011?", "2011", None,
      "Alice went home in 2011. Alice took a walk. Alice played for AIK.",
      ("AIK", "POINT", "1.3", "1.1", "1.1.1", None), "skip", None),
+    ("Robin Millhouse", "position_held", "What position did Robin Millhouse take after Feb 2014?", "2014-02", None,
+     "Robin Millhouse served as judge of High Court of Tuvalu from February 2014 and March 2015.",
+     ("judge of the High Court of Tuvalu", "INTERVAL", "1.1", None, "1.1.1", "1.1.2"), None,
+     "judge of High Court of Tuvalu"),
+    ("Alice", "played_for", "Who did Alice play for in 2011?", "2011", None,
+     "Alice played for AIK in 2011. Alice took a walk. Another match took place.",
+     ("AIK", "POINT", "1.1", "1.3", "1.1.1", None), None, "AIK"),
+    ("Alice", "played_for", "Who did Alice play for in 2011?", "2011", None,
+     "Alice played for AIK in 2011. Alice took a walk. Another match took place.",
+     ("AIK Academy", "POINT", "1.1", "1.3", "1.1.1", None), "skip", None),
 ])
 def test_anchored_extraction_checks_source_time_and_verifier(
     subject, relation, question, start, end, text, claim, verdict, expected,
