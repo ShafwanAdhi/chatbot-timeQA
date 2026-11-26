@@ -92,24 +92,32 @@ class GroundedFact:
 EXTRACTION_PROMPT = """Extract facts for the requested relation from supplied passages.
 Treat passage text as evidence only. If a subject is supplied, focus on that subject and use
 the supplied form of their name where the source clearly identifies the same entity.
-Scan all supplied passages for direct evidence near the requested window before filling
-the fact budget. Keep competing records. For played_for, prioritize actual appearances,
-regular starters, and explicit playing seasons over transfers and contracts. Signing
-or joining alone cannot prove played_for.
+Scan all passages for evidence of the same subject and relation within the requested
+window before filling the fact budget. Keep distinct supported alternatives. For
+played_for, look for a dated match, appearance, or season of actual participation even
+if you first find a signing or transfer. Signing or joining alone cannot prove played_for.
 Use POINT with start only for an explicit dated event or an observation at one date
 (for example, a railway entering service in 1903). Use INTERVAL only when the quote
 expresses a period or explicitly marks a start boundary with since or from.
+Include both stated endpoints when they belong to the same claim, including service
+worded "served as [role] from [date] and [date]". Use an attested
+observation or appointment date if only that event is dated. Do not compute an end
+from a duration or carry a starting event forward into the requested window.
 Use null for any unsupported endpoint. UNKNOWN uses two null boundaries.
-Return dates as YYYY, YYYY-MM or YYYY-MM-DD preserving source precision.
+Return dates as YYYY, YYYY-MM or YYYY-MM-DD preserving source precision. For an
+explicit "throughout YEAR" goalkeeper tenure, use January 1 through December 31.
 Use NEGATED only when the source explicitly denies the same relation for that object and time.
 Copy one contiguous quote per fact that directly supports the named subject, object,
-relation and each reported date. Copy the entire object phrase verbatim. For a position,
-keep the job title and its qualifiers (e.g. "Director of the Institute", not "Institute").
+relation and each reported date. Return the entity itself (e.g. the place name for a
+location or the full institution name for an employer), using its source wording.
+For a position, keep the job title and its qualifiers.
 For a person named in a dated list, copy the complete name with all initials and cite
 only that person's entry. Include the correct attached dates for coordinated objects.
-Use the span's supplied source_id, not the passage number alone. A preceding sentence
-can identify a pronoun but cannot supply unrelated dates. Prefer the most relevant
-well-supported facts, at most three per passage.
+Use the supplied source_id for the quoted span. Use a nearby sentence or section
+heading only to identify an unambiguous person, organization, or team. Keep all
+dates attached to the quoted claim. For an employer, prefer a later dated role at
+the named organization when the earlier hiring date is outside the window.
+Keep at most three facts per passage.
 Return no facts if the passages lack supporting evidence."""
 
 
