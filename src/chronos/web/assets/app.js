@@ -69,8 +69,9 @@ function showResult(question, data) {
 }
 
 for (const example of document.querySelectorAll('.example')) {
+  example.title = example.dataset.question
   example.addEventListener('click', () => {
-    field.value = example.textContent.trim()
+    field.value = example.dataset.question
     field.focus()
   })
 }
