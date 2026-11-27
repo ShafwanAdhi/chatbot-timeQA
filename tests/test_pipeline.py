@@ -33,6 +33,46 @@ def test_answer_proposal_needs_source_and_temporal_match(date):
     assert [item.quote for item in answer.evidence] == ([quote] if date == "2011" else [])
 
 
+@pytest.mark.parametrize(("recovery", "approved"), [(False, True), (True, True), (True, False)])
+def test_scoped_time_reviews_repaired_fact_in_both_extraction_paths(recovery, approved):
+    quote = "In 1991 Alice was appointed for two years as guest professor at Acme."
+    hit = SimpleNamespace(passage=Passage("p", "d", "c", 0, quote, "", "", None))
+    query = ("TemporalQuery", dict(subject="Alice", relation="employer", operator="AT",
+                                   start="1991", end=None, anchors=[], coverage="ANY"))
+    claim = ("FactBatch", {"facts": [dict(source_id="1", subject="Alice", relation="employer",
+                                        object="Acme", kind="INTERVAL", start="1991", end="1993",
+                                        polarity="AFFIRMED", quote=quote)]})
+    review = ("FactReview", {"supported": [1] if approved else [],
+                             "rejected": [] if approved else [{"id": 1, "reason": "time"}]})
+    steps = [query]
+    if recovery:
+        steps.extend([("FactBatch", {"facts": []}), ("DirectAnswer", {"answer": "Acme"})])
+    steps.extend([claim, review])
+    if not recovery and not approved:
+        steps.append(("DirectAnswer", {"answer": None}))
+    responses = iter(steps)
+
+    def structured(schema, prompt, payload, **kwargs):
+        name, response = next(responses)
+        assert schema.__name__ == name
+        if name == "FactReview":
+            proof, = payload["claims"]
+            assert proof["fact"]["kind"] == "POINT" and proof["fact"]["end"] is None
+            assert proof["anchors"]["start"]["value"] == "1991"
+        return schema.model_validate(response)
+
+    trace = {}
+    answer = ask(SimpleNamespace(retrieve=lambda *a, **kw: [hit]),
+                 SimpleNamespace(structured=structured), "Who employed Alice in 1991?",
+                 fact_strategy="scoped-time", trace=trace)
+    assert answer.answers == (["Acme"] if approved else [])
+    assert [item.quote for item in answer.evidence] == ([quote] if approved else [])
+    stage = trace["recovery"] if recovery else trace
+    verdict, = stage["review"]
+    assert verdict["reason"] == ("supported" if approved else "time")
+    assert verdict["anchors"]["start"]["text"] == "1991"
+
+
 @pytest.mark.parametrize(("subject", "relation", "question", "start", "end", "text", "claim", "verdict", "expected"), [
     ("Alice", "played_for", "Who did Alice play for from 2011 to 2013?", "2011", "2013",
      "Alice started in the first home game of the 2011 season. AIK won the match.",

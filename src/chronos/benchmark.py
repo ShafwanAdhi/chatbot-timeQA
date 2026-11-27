@@ -112,7 +112,9 @@ def run(args):
 
     from chronos.anchored import ANCHORED_PROMPT
     from chronos.embeddings import E5Encoder, MODEL, MODEL_REVISION
-    from chronos.extraction import ANCHOR_REVIEW_INSTRUCTION, EXTRACTION_PROMPT, RECOVERY_INSTRUCTION, REVIEW_PROMPT
+    from chronos.extraction import (
+        ANCHOR_REVIEW_INSTRUCTION, EXTRACTION_PROMPT, RECOVERY_INSTRUCTION, RELATIVE_REVIEW_INSTRUCTION, REVIEW_PROMPT,
+    )
     from chronos.llm import DEFAULT_MODEL, QUERY_PROMPT, Groq, ProviderError
     from chronos.pipeline import ask
     from chronos.retrieval import HybridRetriever
@@ -154,6 +156,8 @@ def run(args):
     )
     if args.method == "e3" and args.fact_strategy == "anchored":
         prompt = QUERY_PROMPT + ANCHORED_PROMPT + REVIEW_PROMPT + ANCHOR_REVIEW_INSTRUCTION
+    elif args.method == "e3" and args.fact_strategy == "scoped-time":
+        prompt += ANCHOR_REVIEW_INSTRUCTION + RELATIVE_REVIEW_INSTRUCTION
     metadata = {
         "kind": "manifest", "revision": check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "dataset_revision": REVISION, "sources": hashes, "split": args.split, "seed": args.seed,
@@ -313,7 +317,7 @@ def run(args):
 def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--split", choices=("train", "dev", "test"), default="dev")
     parser.add_argument("--method", choices=("e1", "e3"), default="e3")
-    parser.add_argument("--fact-strategy", choices=("legacy", "anchored"), default="legacy")
+    parser.add_argument("--fact-strategy", choices=("legacy", "anchored", "scoped-time"), default="legacy")
     parser.add_argument("--limit-per-level", type=int)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--top-k", type=int, default=5)

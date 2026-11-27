@@ -8,6 +8,51 @@ from chronos.temporal import date_mentions
 from test_llm import completion
 
 
+@pytest.mark.parametrize(("text", "quote", "source_id", "relation", "obj", "start", "end", "expected"), [
+    ("In 1991 he was appointed for two years as guest-professor at University of Applied Arts Vienna.",
+     None, "1", "employer", "University of Applied Arts Vienna", "1991", "1993", ("POINT", "1991", None)),
+    ("In 1905 Alice moved to London. In 1910 Alice held office as MP for Preston from 1910 to 1922.",
+     "In 1910 Alice held office as MP for Preston from 1910 to 1922.", "1.2", "position_held",
+     "MP for Preston", "1910", None, ("INTERVAL", "1910", "1922")),
+    ("Alice served as Mayor between January 2001 and March 2004, after an election in 2000.",
+     None, "1", "position_held", "Mayor", "2000", "2004-03", ("INTERVAL", "2001-01", "2004-03")),
+    ("On 30 December 2010, Alice returned home. Two days later, Alice played for AIK.",
+     "Two days later, Alice played for AIK.", "1.2", "played_for", "AIK", "2011-01-01", None,
+     ("POINT", "2011-01-01", None)),
+    ("Alice returned on 30 January 2011. 2 days later, Alice played for AIK.",
+     None, "1", "played_for", "AIK", "2011-02-01", None, ("POINT", "2011-02-01", None)),
+    ("Alice returned in January 2011. Two days later, Alice played for AIK.",
+     None, "1.1", "played_for", "AIK", "2011-02-01", None, None),
+    ("Alice left on 28 January 2011 and returned on 30 January 2011. Two days later, Alice played for AIK.",
+     None, "1.1", "played_for", "AIK", "2011-02-01", None, None),
+    ("Alice played for Ajax on 30 January 2011. Two days later, Alice signed a contract with AIK.",
+     None, "1.1", "played_for", "AIK", "2011-02-01", None, None),
+    ("After the CMR dissolved in 1947, Helen Brownson became secretary for the SCTI.",
+     None, "1", "employer", "SCTI", "1947", None, None),
+    ("In 2000, Mato transferred to Osijek for which he played until 2002.",
+     None, "1", "played_for", "Osijek", "2000", "2002", None),
+])
+def test_scoped_time_requires_attested_boundaries(text, quote, source_id, relation, obj, start, end, expected):
+    passage = Passage("p", "d", "c", 0, text, "hash", "idx", None)
+    raw = dict(source_id=source_id, subject="Alice", object=obj, relation=relation,
+               kind="POINT" if "days later" in text else "INTERVAL",
+               start=start, end=end, polarity="AFFIRMED", quote=quote or text)
+    waiting, trace = [], []
+    with httpx.Client(transport=httpx.MockTransport(lambda _: completion({"facts": [raw]}))) as client:
+        groq = Groq("key", client)
+        assert not extract_facts(groq, [passage], relation, review=waiting, trace=trace, scoped_time=True)
+    if expected is None:
+        assert not waiting
+        return
+    entry, = waiting
+    assert (entry.fact.kind, entry.fact.start, entry.fact.end) == expected
+    assert entry.fact.quote in text
+    assert trace[0]["scoped_time"]["anchors"] == entry.anchors
+    for anchor in entry.anchors.values():
+        if "offset" in anchor:
+            assert entry.fact.quote[anchor["offset"]:].startswith(anchor["text"])
+
+
 @pytest.mark.parametrize(("second", "year", "eligible"), [
     ("AIK won the match and Alice was named player of the match.", "2011", True),
     ("AIK won a different match in 2012.", "2011", False),

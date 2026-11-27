@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from datetime import date, timedelta
 from typing import Literal
 from urllib.parse import unquote
 
@@ -38,6 +39,9 @@ CLAUSE_BREAK = re.compile(
 NEGATION = re.compile(r"\b(?:not|never|no|neither)\b")
 NON_ASSERTIVE = r"denied|claimed|said|would|might|planned|expected"
 INDIRECT = re.compile(rf"\b(?:who|which|{NON_ASSERTIVE})\b", re.I)
+DAY_COUNTS = {word: i for i, word in enumerate("one two three four five six seven".split(), 1)}
+RELATIVE_DAY = re.compile(r"(?:^|(?<=[.!?]))\s*(?P<count>[0-9]{1,2}|one|two|three|four|five|six|seven)"
+                          r"\s+days?\s+later\b", re.I)
 
 
 def relation_key(text: str) -> str:
@@ -216,6 +220,72 @@ def _source_object(fact: TemporalFact, quote: str) -> str:
     return fact.object
 
 
+def _scoped_dates(fact: TemporalFact, quote: str) -> tuple[dict, dict] | None:
+    """Find one range, appointment, or day offset without using query dates."""
+    def anchor(left, right):
+        return {"offset": left, "text": quote[left:right]}
+
+    # ponytail: only resolve a single day offset from the immediately preceding sentence.
+    relative = list(RELATIVE_DAY.finditer(quote))
+    if relative:
+        if len(relative) != 1 or relative[0].start() == 0:
+            return None
+        marker = relative[0]
+        before = quote[:marker.start()]
+        antecedent = CLAUSE_BREAK.split(before)[-1]
+        mentions = list(date_mentions(antecedent))
+        clause_end = CLAUSE_BREAK.search(quote, marker.end())
+        owner_end = clause_end.start() if clause_end else len(quote)
+        if len(mentions) != 1 or len(mentions[0][0]) != 10 or list(date_mentions(quote[marker.end():owner_end])):
+            return None
+        if re.search(rf"\b(?:{NON_ASSERTIVE})\b", antecedent, re.I) or NEGATION.search(normalize(antecedent)):
+            return None
+        value, left, right = mentions[0]
+        count = marker["count"].lower()
+        days = int(count) if count.isdecimal() else DAY_COUNTS[count]
+        if not 1 <= days <= 31:
+            return None
+        try:
+            resolved = (date.fromisoformat(value) + timedelta(days=days)).isoformat()
+        except OverflowError:
+            return None
+        base = len(before) - len(antecedent)
+        return {"kind": "POINT", "start": resolved, "end": None}, {
+            "relation": anchor(marker.start(), owner_end),
+            "reference": anchor(base + left, base + right),
+            "start": anchor(marker.start("count"), marker.end()) | {"days": days, "value": resolved},
+        }
+
+    matches = []
+    cursor = 0
+    for span in re.split(CLAUSE_BREAK, quote):
+        offset = quote.index(span, cursor)
+        cursor = offset + len(span)
+        if not contains_phrase(span, fact.object):
+            continue
+        mentions = list(date_mentions(span))
+        wanted = normalize(fact.object)
+        owner = anchor(offset, offset + len(span))
+        for (start, left, right), (end, end_left, end_right) in zip(mentions, mentions[1:]):
+            prefix = normalize(span[:left])
+            between = normalize(span[right:end_left])
+            if ((prefix.endswith(f" {wanted} from") and between in {"to", "through"})
+                    or (prefix.endswith(f" {wanted} between") and between == "and")):
+                matches.append(({"kind": "INTERVAL", "start": start, "end": end}, {
+                    "relation": owner, "start": anchor(offset + left, offset + right) | {"value": start},
+                    "end": anchor(offset + end_left, offset + end_right) | {"value": end},
+                }))
+        if relation_key(fact.relation) in {"employer", "position_held"} and len(mentions) == 1:
+            start, left, right = mentions[0]
+            if normalize(span[:left]) in {"in", "on"} and re.search(
+                r"^\s*,?\s*(?:[\w .'-]+?\s+)?was\s+(?:appointed|elected|named)\b", span[right:], re.I
+            ):
+                matches.append(({"kind": "POINT", "start": start, "end": None}, {
+                    "relation": owner, "start": anchor(offset + left, offset + right) | {"value": start},
+                }))
+    return matches[0] if len(matches) == 1 else None
+
+
 def _grounds_fact(fact: TemporalFact, quote: str, source: Passage, antecedent: bool = False) -> bool:
     subject, obj = normalize(fact.subject), normalize(fact.object)
     cue = RELATION_CUES.get(relation_key(fact.relation))
@@ -248,7 +318,7 @@ def _grounds_fact(fact: TemporalFact, quote: str, source: Passage, antecedent: b
 def extract_facts(
     groq: Groq, passages: list[Passage], relation: str, *,
     subject: str | None = None, window: dict | None = None, review: list[GroundedFact] | None = None,
-    trace: list[dict] | None = None, answer_hint: str | None = None,
+    trace: list[dict] | None = None, answer_hint: str | None = None, scoped_time: bool = False,
 ) -> list[GroundedFact]:
     sources = {}
     payload = []
@@ -321,9 +391,23 @@ def extract_facts(
             contains_phrase(clause, fact.object) and _grounds_time(fact, clause)
             for clause in re.split(r",\s+and\s+", quote, flags=re.I)
         )
+        anchors = None
         if not (exact_time or coordinated_time or _reviewable_period(fact, quote)):
             record["decision"] = "time_not_linked"
-            continue
+            if not scoped_time or review is None:
+                continue
+            if not adjacent and not prefix.strip() and RELATIVE_DAY.match(quote) and previous_start < start:
+                prior = source.text[previous_start:start]
+                if prior.rstrip().endswith((".", "!", "?")):
+                    quote = prior + prefix + quote
+            resolved = _scoped_dates(fact, quote)
+            if resolved is None:
+                continue
+            update, anchors = resolved
+            try:
+                fact = TemporalFact.model_validate(fact.model_dump() | update)
+            except ValidationError:
+                continue
         previous = source.text[previous_start:start].strip()
         name = normalize(fact.subject)
         # ponytail: resolve simple adjacent biography sentences; leave ambiguous antecedents for review.
@@ -332,9 +416,11 @@ def extract_facts(
                           and not re.search(r"[,;]|\b(?:and|with|by)\b", previous, re.I)
                           and not re.search(r"\b(?:met|visited|married|told|joined|saw)\b|\b[A-Z][\w-]*",
                                             previous[len(fact.subject):]))
-        if INDIRECT.search(quote) or (relation_key(relation) == "played_for" and
-                                     re.search(r"\b(?:signed|contract)\b", quote, re.I)
-                                     and not re.search(r"\bplayed\b", quote, re.I)):
+        owner = anchors["relation"]["text"] if anchors else quote
+        contract = r"\b(?:signed|contract|joined|transferred)\b" if anchors else r"\b(?:signed|contract)\b"
+        if INDIRECT.search(owner) or (relation_key(relation) == "played_for" and
+                                     re.search(contract, owner, re.I)
+                                     and not re.search(r"\bplayed\b", owner, re.I)):
             record["decision"] = "unsupported_clause"
             continue
         direct = not adjacent and not resolved_object and exact_time and _grounds_fact(fact, quote, source, antecedent)
@@ -342,17 +428,19 @@ def extract_facts(
             quote = source.text[previous_start:source.text.index(quote, start, end) + len(quote)]
         entry = GroundedFact(
             fact.model_copy(update={"quote": quote, "source_id": source.passage_id}),
-            source, direct, source.text[previous_start:next_end if adjacent else end] if not direct else "",
+            source, direct, source.text[previous_start:next_end if adjacent else end] if not direct else "", anchors,
         )
         if direct:
             record["decision"] = "direct"
             result.append(entry)
-        elif review is not None and fact.kind != "UNKNOWN" and contains_phrase(quote, fact.object):
+        elif review is not None and fact.kind != "UNKNOWN" and contains_phrase(owner, fact.object):
             # Only offer genuine quotes with explicit dates and consistent polarity for review.
-            polarity_text = re.sub(r"\bnot only\b", "", normalize(quote))
+            polarity_text = re.sub(r"\bnot only\b", "", normalize(owner))
             if bool(NEGATION.search(polarity_text)) == (fact.polarity == "NEGATED"):
                 review.append(entry)
                 record["decision"] = "review_candidate"
+                if anchors:
+                    record["scoped_time"] = {"fact": entry.fact.model_dump(), "anchors": anchors}
                 if adjacent:
                     record["adjacent_spans"] = True
                 continue
@@ -378,6 +466,10 @@ ANCHOR_REVIEW_INSTRUCTION = """
 Check the designated relation span and the source date fragments at their offsets
 in the quote. Verify that each date bounds this claim and not another claim."""
 
+RELATIVE_REVIEW_INSTRUCTION = """
+When a reference date and day offset are supplied, check that the dated event is
+the explicit reference for the relative phrase and the phrase dates the claimed event."""
+
 
 def review_facts(
     groq: Groq, candidates: list[GroundedFact], *, trace: dict | None = None,
@@ -402,13 +494,16 @@ def review_facts(
         if item.anchors:
             claims[-1]["anchors"] = item.anchors
     prompt = REVIEW_PROMPT + (ANCHOR_REVIEW_INSTRUCTION if any(item.anchors for item in ranked) else "")
+    if any(item.anchors and "reference" in item.anchors for item in ranked):
+        prompt += RELATIVE_REVIEW_INSTRUCTION
     reviewed = groq.structured(FactReview, prompt, {"claims": claims})
     rejected = {item.id: item.reason for item in reviewed.rejected}
     approved = set(reviewed.supported) - rejected.keys()
     if trace is not None:
         trace["review"] = [
             {"fact": item.fact.model_dump(), "approved": i in approved,
-             "reason": "supported" if i in approved else rejected.get(i, "omitted")}
+             "reason": "supported" if i in approved else rejected.get(i, "omitted"),
+             **({"anchors": item.anchors} if item.anchors else {})}
             for i, item in enumerate(ranked, 1)
         ]
     return [item for i, item in enumerate(ranked, 1) if i in approved]
