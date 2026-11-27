@@ -6,6 +6,58 @@ from chronos.passages import Passage
 from chronos.pipeline import ask
 
 
+@pytest.mark.parametrize(("base_kind", "expansion"), [
+    ("MATCH", None), ("UNKNOWN", "neighbors"), ("EMPTY", "relation"),
+])
+def test_relation_history_expands_only_when_first_pass_lacks_a_match(base_kind, expansion):
+    base = Passage("base", "d", "c", 0, "Alice played for Old Team in 2011.", "", "", None)
+    extra = Passage("extra", "d", "c", 1, "Alice played for New Team in August 2011.", "", "", None)
+    expected = "Old Team" if expansion is None else "New Team"
+    requests = []
+
+    def structured(schema, prompt, payload, **kwargs):
+        requests.append(schema.__name__)
+        if schema.__name__ == "TemporalQuery":
+            return schema.model_validate(dict(subject="Alice", relation="played_for", operator="AT",
+                                              start="2011-08", end=None, anchors=[], coverage="ANY"))
+        if schema.__name__ == "FactBatch":
+            return schema.model_validate({"facts": []})
+        if schema.__name__ == "DirectAnswer":
+            return schema.model_validate({"answer": None})
+        if schema.__name__ == "AnchoredBatch":
+            assert "question" not in payload and "query" not in payload
+            first = len(payload["spans"]) == 1
+            ix = 1 if first else 2
+            return schema.model_validate({"claims": [] if first and base_kind == "EMPTY" else [
+                dict(object="Old Team" if first else "New Team", kind="THROUGHOUT_YEAR" if first and base_kind == "MATCH" else "POINT",
+                     polarity="AFFIRMED", relation_span_id=ix, adjacent_span_id=None,
+                     start_date_id=ix, end_date_id=None),
+            ]})
+        assert schema.__name__ == "FactReview"
+        return schema.model_validate({"supported": [1], "rejected": []})
+
+    modes = []
+
+    def expand(hits, query, *, source):
+        modes.append("neighbors" if query is None else "relation")
+        assert query in (None, "Alice played for")
+        return hits + [SimpleNamespace(passage=extra)]
+
+    if base_kind == "MATCH":
+        base = Passage("base", "d", "c", 0, "Alice played for Old Team throughout 2011.", "", "", None)
+    retriever = SimpleNamespace(retrieve=lambda *a, **kw: [SimpleNamespace(passage=base)],
+                                expand_history=expand)
+    trace = {}
+    answer = ask(retriever, SimpleNamespace(structured=structured), "Who did Alice play for in August 2011?",
+                 relation_history=True, trace=trace)
+    assert answer.status == "SUPPORTED" and answer.answers == [expected]
+    assert answer.evidence[0].passage_id == ("base" if expansion is None else "extra")
+    assert modes == ([expansion] if expansion else [])
+    assert requests.count("AnchoredBatch") == (2 if expansion else 1)
+    assert requests.count("FactReview") == 1
+    assert trace["answers_before_history"] == []
+
+
 @pytest.mark.parametrize("date", ["2011", "2010"])
 def test_answer_proposal_needs_source_and_temporal_match(date):
     quote = f"Alice played for AIK in {date}."

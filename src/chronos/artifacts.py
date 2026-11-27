@@ -67,6 +67,15 @@ class RetrievalIndex:
         ).fetchone()
         return Passage(*row) if row else None
 
+    def neighbors(self, passage: Passage) -> list[Passage]:
+        rows = self.connection.execute(
+            """SELECT passage_id, document_id, context_hash, chunk_index, text, content_hash,
+                      source_idx, source_url FROM passages
+               WHERE document_id = ? AND context_hash = ? AND chunk_index IN (?, ?)""",
+            (passage.document_id, passage.context_hash, passage.chunk_index - 1, passage.chunk_index + 1),
+        )
+        return [Passage(*row) for row in rows]
+
 
 @dataclass(frozen=True)
 class LoadedIndex:

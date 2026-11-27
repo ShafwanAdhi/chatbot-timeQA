@@ -6,12 +6,14 @@ from typing import Literal
 from pydantic import BaseModel
 
 from chronos.anchored import extract_anchored
-from chronos.extraction import CLAUSE_BREAK, NEGATION, TemporalFact, extract_facts, relation_key, review_facts
+from chronos.extraction import (
+    CLAUSE_BREAK, NEGATION, GroundedFact, TemporalFact, extract_facts, relation_key, review_facts,
+)
 from chronos.llm import Groq, ProviderError, direct_answer, parse_query
 from chronos.passages import Passage
 from chronos.reasoner import classify, has_partial_time_match, reason
-from chronos.retrieval import HybridRetriever
-from chronos.temporal import contains_phrase, normalize
+from chronos.retrieval import Hit, HybridRetriever
+from chronos.temporal import TemporalQuery, contains_phrase, normalize
 from chronos.timeqa import SourceContext
 
 
@@ -43,12 +45,55 @@ def proposal_reference(hint: str, subject: str, passages: list[Passage]) -> Evid
     return max(references, key=lambda item: contains_phrase(item.quote, subject), default=None)
 
 
+def _history_facts(
+    retriever: HybridRetriever, groq: Groq, question: str, query: TemporalQuery, hits: list[Hit],
+    source: SourceContext | None, facts: list[GroundedFact], trace: dict | None,
+) -> list[GroundedFact]:
+    search = f"{query.subject.replace('_', ' ')} {relation_key(query.relation).replace('_', ' ')}"
+    overlap = query.model_copy(update={"coverage": "ANY"})
+    expansion = None
+    # ponytail: one expansion and one retry. More hops need a separate cost and recall experiment.
+    for attempt in range(2):
+        decisions = [] if trace is not None else None
+        claims = extract_anchored(groq, [hit.passage for hit in hits], question, query,
+                                  trace=decisions, history=True)
+        wanted = {normalize(item.fact.object) for item in claims
+                  if item.fact.polarity == "AFFIRMED" and classify(query, item.fact) == "MATCH"}
+        eligible = [
+            item for item in claims if normalize(item.fact.object) in wanted and (
+                classify(query, item.fact) == "MATCH" if item.fact.polarity == "AFFIRMED"
+                else classify(overlap, item.fact) != "MISMATCH"
+            )
+        ]
+        stage = None
+        if trace is not None:
+            stage = {"expansion": expansion, "passage_ids": [hit.passage.passage_id for hit in hits],
+                     "candidate_decisions": decisions}
+            trace.setdefault("relation_history", []).append(stage)
+        verified = review_facts(groq, eligible, trace=stage)
+        if reason(query, facts + verified).answers:
+            return verified
+        if attempt == 0:
+            use_neighbors = any(item.fact.polarity == "AFFIRMED" and classify(query, item.fact) == "UNKNOWN"
+                                for item in claims)
+            expansion = "neighbors" if use_neighbors else "relation"
+            expanded = retriever.expand_history(hits, None if use_neighbors else search, source=source)
+            if use_neighbors and len(expanded) == len(hits):
+                expansion = "relation"
+                expanded = retriever.expand_history(hits, search, source=source)
+            if len(expanded) == len(hits):
+                break
+            hits = expanded
+    return []
+
+
 def ask(
     retriever: HybridRetriever, groq: Groq, question: str, top_k: int = 5,
     *, source: SourceContext | None = None, trace: dict | None = None,
     fact_strategy: Literal["legacy", "anchored", "scoped-time"] = "legacy",
     allow_partial_time: bool = False,
     allow_unverified_answer: bool = False,
+    relation_history: bool = False,
 ) -> Answer:
     mode = "closed_context" if source is not None else "corpus_rag"
     query = parse_query(groq, question)
@@ -198,8 +243,17 @@ def ask(
                             proposal = proposal_reference(label, query.subject, passages)
             if proposal is not None:
                 status = "UNVERIFIED"
+    if relation_history and hits and status != "SUPPORTED":
+        if trace is not None:
+            trace["answers_before_history"] = [proposal.answer] if proposal else result.answers
+            trace["status_before_history"] = status
+        verified = _history_facts(retriever, groq, question, query, hits, source, facts, trace)
+        if verified:
+            facts.extend(verified)
+            result = reason(query, facts)
+            status, proposal = "SUPPORTED", None
     if trace is not None:
-        if allow_partial_time or allow_unverified_answer:
+        if allow_partial_time or allow_unverified_answer or relation_history:
             trace["answer_status"] = status
         trace["facts"] = [
             item.fact.model_dump() | {

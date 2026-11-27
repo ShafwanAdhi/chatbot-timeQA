@@ -104,3 +104,18 @@ class HybridRetriever:
         with closed_context(source, Chunker(self.encoder.tokenizer)) as context:
             neighbors = adjacent_passages([hit.passage for hit in hits], list(context.passages), 3)
         return hits + [Hit(p, Rank(p.passage_id, None, None, 0.0)) for p in neighbors]
+
+    def expand_history(self, hits: list[Hit], query: str | None, *,
+                       source: SourceContext | None) -> list[Hit]:
+        if query is not None:
+            seen = {hit.passage.passage_id for hit in hits}
+            broader = self.retrieve(query, min(len(seen) + 3, CANDIDATES), source=source)
+            return hits + [hit for hit in broader if hit.passage.passage_id not in seen][:3]
+        if source is not None:
+            return self.expand_context(hits, source)
+        if self.corpus is None:
+            raise ValueError("corpus index unavailable")
+        ranked = [hit.passage for hit in hits]
+        with self.corpus.connect() as index:
+            neighbors = adjacent_passages(ranked, [p for hit in ranked for p in index.neighbors(hit)], 3)
+        return hits + [Hit(p, Rank(p.passage_id, None, None, 0.0)) for p in neighbors]

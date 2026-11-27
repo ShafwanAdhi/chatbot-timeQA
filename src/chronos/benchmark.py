@@ -110,7 +110,7 @@ def select_rows(raw_dir, source, limit, seed, *, cases=None, excluded_pages=()):
 def run(args):
     import httpx
 
-    from chronos.anchored import ANCHORED_PROMPT
+    from chronos.anchored import ANCHORED_PROMPT, HISTORY_PROMPT
     from chronos.embeddings import E5Encoder, MODEL, MODEL_REVISION
     from chronos.extraction import (
         ANCHOR_REVIEW_INSTRUCTION, EXTRACTION_PROMPT, RECOVERY_INSTRUCTION, RELATIVE_REVIEW_INSTRUCTION, REVIEW_PROMPT,
@@ -160,6 +160,8 @@ def run(args):
         prompt += ANCHOR_REVIEW_INSTRUCTION + RELATIVE_REVIEW_INSTRUCTION
     if args.method == "e3" and args.allow_unverified_answer:
         prompt += SOURCE_LABEL_PROMPT
+    if args.method == "e3" and args.relation_history:
+        prompt += HISTORY_PROMPT + ANCHOR_REVIEW_INSTRUCTION
     metadata = {
         "kind": "manifest", "revision": check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "dataset_revision": REVISION, "sources": hashes, "split": args.split, "seed": args.seed,
@@ -177,6 +179,8 @@ def run(args):
         metadata["allow_partial_time"] = True
     if args.allow_unverified_answer:
         metadata["allow_unverified_answer"] = True
+    if args.relation_history:
+        metadata["relation_history"] = True
     args.output.parent.mkdir(parents=True, exist_ok=True)
     metrics = {"all": Counter(), "easy": Counter(), "hard": Counter()}
     completed = set()
@@ -258,11 +262,13 @@ def run(args):
                         direct = direct_answer(groq, row.question, passages)
                         answers = [direct] if direct and direct.strip() else []
                     else:
-                        fixed = SimpleNamespace(retrieve=lambda *_args, **_kwargs: hits)
+                        fixed = SimpleNamespace(retrieve=lambda *_args, **_kwargs: hits,
+                                                expand_history=retriever.expand_history)
                         answers = ask(
                             fixed, groq, row.question, args.top_k, source=context,
                             trace=trace, fact_strategy=args.fact_strategy, allow_partial_time=args.allow_partial_time,
                             allow_unverified_answer=args.allow_unverified_answer,
+                            relation_history=args.relation_history,
                         ).answers
                 except ProviderError as exc:
                     if exc.code != "GROQ_INVALID_OUTPUT":
@@ -329,6 +335,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--fact-strategy", choices=("legacy", "anchored", "scoped-time"), default="legacy")
     parser.add_argument("--allow-partial-time", action="store_true", help="Score qualified temporal answers")
     parser.add_argument("--allow-unverified-answer", action="store_true", help="Score cited RAG proposals on abstention")
+    parser.add_argument("--relation-history", action="store_true", help="Try relation history with targeted evidence expansion")
     parser.add_argument("--limit-per-level", type=int)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--top-k", type=int, default=5)
