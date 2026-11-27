@@ -11,7 +11,7 @@
 <body>
   <main class="shell">
     <header class="topbar">
-      <h1><span class="brand-mark" aria-hidden="true"></span>CHRONOS</h1>
+      <h1><span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="/assets/phosphor.svg#clock-counter-clockwise"></use></svg></span>CHRONOS</h1>
       <span id="health" class="health" data-state="checking" role="status">Memeriksa layanan</span>
     </header>
     <div class="workspace">
@@ -23,10 +23,10 @@
         <section class="conversation" aria-label="Pertanyaan dan jawaban">
           <div class="output" id="output" role="region" aria-label="Hasil jawaban" aria-busy="false" tabindex="0">
             <div id="welcome" class="welcome">
-              <span class="time-mark" aria-hidden="true"></span>
+              <span class="time-mark"><svg class="icon" aria-hidden="true"><use href="/assets/phosphor.svg#magnifying-glass"></use></svg></span>
               <h3>Apa yang ingin kamu ketahui?</h3>
               <p>Tanyakan siapa, di mana, atau apa pada waktu tertentu.</p>
-              <button type="button" class="example" id="example">Coba pertanyaan tentang Louis Sauerhering <span aria-hidden="true">&#8599;</span></button>
+              <button type="button" class="example" id="example">Coba contoh pertanyaan <svg class="icon" aria-hidden="true"><use href="/assets/phosphor.svg#arrow-up-right"></use></svg></button>
             </div>
             <article id="result" class="result" aria-labelledby="answer" hidden>
               <p id="asked" class="asked"></p>
@@ -44,8 +44,8 @@
           <form id="ask" class="composer">
             <label for="question">Pertanyaan</label>
             <div class="composer-row">
-              <textarea id="question" name="question" rows="2" maxlength="2000" required placeholder="Ketik pertanyaan tentang suatu waktu..."></textarea>
-              <button type="submit" id="submit">Tanya <span aria-hidden="true">&#8593;</span></button>
+              <textarea id="question" name="question" rows="2" maxlength="2000" required placeholder="Tulis pertanyaanmu..."></textarea>
+              <button type="submit" id="submit">Tanya <svg class="icon" aria-hidden="true"><use href="/assets/phosphor.svg#arrow-up"></use></svg></button>
             </div>
           </form>
         </section>

@@ -31,12 +31,19 @@ function stage(parent, title, render, skipped) {
   const details = element('details')
   const summary = element('summary', title)
   const content = element('div')
+  const caret = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  const use = document.createElementNS(caret.namespaceURI, 'use')
+  caret.setAttribute('class', 'icon stage-caret')
+  caret.setAttribute('aria-hidden', 'true')
+  use.setAttribute('href', '/assets/phosphor.svg#caret-down')
+  caret.append(use)
   if (skipped) {
     summary.append(element('small', 'Dilewati'))
     content.append(element('p', skipped))
   } else {
     render(content)
   }
+  summary.append(caret)
   details.append(summary, content)
   parent.append(details)
 }
