@@ -70,13 +70,30 @@ function showResult(question, data) {
   return status
 }
 
-for (const example of document.querySelectorAll('.example')) {
-  example.title = example.dataset.question
-  example.addEventListener('click', () => {
-    field.value = example.dataset.question
-    field.focus()
-  })
+function fillQuestion(question) {
+  field.value = question
+  field.focus()
 }
+
+for (const example of document.querySelectorAll('[data-question]')) {
+  example.title = example.dataset.question
+  example.addEventListener('click', () => fillQuestion(example.dataset.question))
+}
+
+// Exact-match SUPPORTED legacy answers from TimeQA dev holdouts A and B.
+const benchmarkQuestions = [
+  'Butler Lampson became a member of what organization or association in 1984?',
+  'Who was the director or manager of German Archaeological Institute at Athens from 1921 to 1929?',
+  'Which title was conferred to Evgeni Vasiukov in 1958?',
+  'Which site was the heritage designation of Chicago Board of Trade Building in Jun 1978?',
+  'What was the position of Joseph Bradley Varnum between Aug 1809 and Oct 1810?',
+  'What organization or association or team did Issai Schur join in 1922?',
+]
+
+byId('random-question').addEventListener('click', () => {
+  const choices = benchmarkQuestions.filter(question => question !== field.value)
+  fillQuestion(choices[Math.floor(Math.random() * choices.length)])
+})
 
 form.addEventListener('submit', async event => {
   event.preventDefault()
