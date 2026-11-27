@@ -6,6 +6,7 @@ const field = byId('question')
 const submit = byId('submit')
 const feedback = byId('feedback')
 const output = byId('output')
+const loading = byId('loading')
 const stages = byId('stages')
 const detailState = byId('detail-state')
 
@@ -90,12 +91,14 @@ form.addEventListener('submit', async event => {
   submit.disabled = true
   byId('welcome').hidden = true
   byId('result').hidden = true
+  loading.hidden = false
   stages.replaceChildren()
   output.scrollTop = 0
   byId('detail-content').scrollTop = 0
   detailState.hidden = false
   detailState.textContent = 'Menunggu hasil pipeline.'
   feedback.dataset.error = 'false'
+  feedback.classList.add('visually-hidden')
   feedback.textContent = 'Menganalisis pertanyaan dan mencari bukti TimeQA...'
   output.setAttribute('aria-busy', 'true')
   try {
@@ -106,18 +109,20 @@ form.addEventListener('submit', async event => {
     })
     const data = await response.json()
     if (!response.ok) {
+      feedback.classList.remove('visually-hidden')
       feedback.dataset.error = 'true'
       feedback.textContent = errors[data.error?.code] || 'Permintaan gagal. Coba lagi.'
       detailState.textContent = 'Detail proses tidak tersedia untuk permintaan ini.'
       return
     }
     feedback.textContent = showResult(question, data)
-    feedback.classList.add('visually-hidden')
   } catch {
+    feedback.classList.remove('visually-hidden')
     feedback.dataset.error = 'true'
     feedback.textContent = 'Layanan gagal merespons. Coba lagi.'
     detailState.textContent = 'Detail proses tidak tersedia untuk permintaan ini.'
   } finally {
+    loading.hidden = true
     submit.disabled = false
     output.setAttribute('aria-busy', 'false')
   }
