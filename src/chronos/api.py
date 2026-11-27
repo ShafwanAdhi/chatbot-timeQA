@@ -13,10 +13,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import Field
 
 from chronos.artifacts import load_index
+from chronos.ask_trace import TracedAnswer, project_trace
 from chronos.embeddings import E5Encoder
 from chronos.llm import DEFAULT_MODEL, Groq, ProviderError
 from chronos.pipeline import Answer, ask
-from chronos.retrieval import HybridRetriever
+from chronos.retrieval import Hit, HybridRetriever
 from chronos.temporal import Structured
 
 
@@ -91,17 +92,30 @@ def create_app(
             return _error("ENCODER_NOT_READY", 503)
         return None
 
-    @app.post("/api/v1/ask", response_model=Answer)
-    def answer(request: AskRequest):
+    def run_ask(request: AskRequest, *, detailed: bool = False):
         error = retrieval_error()
         if error is not None:
             return error
         if app.state.groq is None:
             return _error("GROQ_NOT_CONFIGURED", 503)
         unverified = request.allow_unverified_answer
-        return ask(app.state.retriever, app.state.groq, request.question.strip(), request.top_k,
-                   allow_partial_time=request.allow_partial_time,
-                   allow_unverified_answer=request.allow_partial_time if unverified is None else unverified)
+        trace: dict | None = {} if detailed else None
+        hits: list[Hit] | None = [] if detailed else None
+        result = ask(app.state.retriever, app.state.groq, request.question.strip(), request.top_k,
+                     allow_partial_time=request.allow_partial_time,
+                     allow_unverified_answer=request.allow_partial_time if unverified is None else unverified,
+                     trace=trace, ranked_hits=hits)
+        if trace is not None and hits is not None:
+            return TracedAnswer(result=result, trace=project_trace(result, trace, hits))
+        return result
+
+    @app.post("/api/v1/ask", response_model=Answer)
+    def answer(request: AskRequest):
+        return run_ask(request)
+
+    @app.post("/api/v1/ask/trace", response_model=TracedAnswer)
+    def traced_answer(request: AskRequest):
+        return run_ask(request, detailed=True)
 
     if dev:
         @app.post("/api/v1/retrieve")

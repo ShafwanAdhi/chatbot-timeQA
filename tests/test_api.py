@@ -78,6 +78,19 @@ async def test_ask_runs_real_retrieval_with_mock_groq(tmp_path, monkeypatch):
         }
         assert {item["answer"] for item in result["evidence"]} == set(result["answers"])
         assert calls == ["TemporalQuery", "FactBatch"]
+        detailed = await client.post("/api/v1/ask/trace", json={"question": "What office did Almgren hold in 1965?"})
+        assert detailed.status_code == 200
+        body = detailed.json()
+        assert body["result"] == result
+        assert set(result) == {"status", "answer", "answers", "retrieval_mode", "evidence", "conflicts"}
+        trace = body["trace"]
+        assert trace["query"]["start"] == "1965"
+        assert [hit["rank"] for hit in trace["retrieval"]] == [1, 2]
+        assert {hit["passage_id"] for hit in trace["retrieval"]} == {e["passage_id"] for e in result["evidence"]}
+        assert trace["extraction"][0]["decision"] == "direct"
+        assert trace["reasoning"]["facts"][0]["temporal_match"] == "MATCH"
+        assert trace["reasoning"]["recovery_attempted"] is False
+        assert calls == ["TemporalQuery", "FactBatch"] * 2
         partial = {"question": "What office did Almgren hold in Aug 1965?"}
         response = await client.post("/api/v1/ask", json=partial)
         assert response.status_code == 200 and response.json()["status"] == "TENTATIVE"
@@ -88,6 +101,9 @@ async def test_ask_runs_real_retrieval_with_mock_groq(tmp_path, monkeypatch):
         assert abstention.status_code == 200
         assert abstention.json()["status"] == "INSUFFICIENT_EVIDENCE"
         assert calls[-1] == "TemporalQuery"
+        detailed = await client.post("/api/v1/ask/trace", json={"question": "Before he retired?"})
+        assert detailed.json()["trace"]["query"]["operator"] == "BETWEEN_EVENTS"
+        assert detailed.json()["trace"]["retrieval"] is None
         for question, status, code in [
             ("  ", 422, "INVALID_INPUT"), ("timeout", 504, "GROQ_TIMEOUT"),
             ("quota", 429, "GROQ_RATE_LIMIT"), ("bad JSON", 502, "GROQ_INVALID_OUTPUT"),
@@ -95,8 +111,8 @@ async def test_ask_runs_real_retrieval_with_mock_groq(tmp_path, monkeypatch):
             response = await client.post("/api/v1/ask", json={"question": question})
             assert response.status_code == status
             assert response.json() == {"error": {"code": code}}
-    assert calls.count("FactBatch") == 3
-    assert calls.count("TemporalQuery") == 8
+    assert calls.count("FactBatch") == 4
+    assert calls.count("TemporalQuery") == 10
 
 
 @pytest.mark.anyio

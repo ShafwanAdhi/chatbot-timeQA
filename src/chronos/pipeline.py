@@ -96,6 +96,7 @@ def ask(
     relation_history: bool = False,
     extractor: Groq | None = None,
     baseline: DirectAnswer | None = None,
+    ranked_hits: list[Hit] | None = None,
 ) -> Answer:
     mode = "closed_context" if source is not None else "corpus_rag"
     query = parse_query(groq, question)
@@ -105,6 +106,8 @@ def ask(
         return Answer(status="INSUFFICIENT_EVIDENCE", answer=None, answers=[],
                       retrieval_mode=mode, evidence=[], conflicts=[])
     hits = retriever.retrieve(question, top_k, source=source)
+    if ranked_hits is not None:
+        ranked_hits.extend(hits)
     if trace is not None:
         trace["passages"] = [hit.passage.text for hit in hits]
     candidates = []
