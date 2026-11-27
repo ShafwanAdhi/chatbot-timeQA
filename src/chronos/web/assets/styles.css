@@ -93,6 +93,7 @@ h1, h2, h3, h4, p, blockquote { margin: 0; }
 }
 .output:focus-visible, .detail-content:focus-visible { outline-offset: -3px; }
 .output { display: flex; flex-direction: column; padding: clamp(.8rem, 3vw, 2.2rem); }
+.output:has(.welcome:not([hidden])) { overflow: clip; container-type: size; }
 .output > * { flex: none; }
 .welcome { margin-block: auto; text-align: center; padding-block: clamp(.4rem, 3vh, 1.8rem); }
 .time-mark { width: 3.15rem; border-radius: 1rem; font-size: 1.55rem; margin-bottom: 1.1rem; }
@@ -211,6 +212,8 @@ details[open] > summary .stage-caret { transform: rotate(180deg); }
 }
 @media (max-height: 700px) {
   .output:has(.welcome:not([hidden])) { padding-block: .65rem; }
+}
+@container (max-height: 340px) {
   .welcome { padding-block: 0; }
   .welcome .time-mark, .welcome p { display: none; }
   .examples { margin-top: .65rem; }

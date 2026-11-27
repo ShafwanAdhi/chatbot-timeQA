@@ -66,6 +66,7 @@ function showResult(question, data) {
   showDetails(stages, trace, result, status)
   detailState.hidden = true
   byId('result').hidden = false
+  output.tabIndex = 0
   return status
 }
 
@@ -91,6 +92,7 @@ form.addEventListener('submit', async event => {
   submit.disabled = true
   byId('welcome').hidden = true
   byId('result').hidden = true
+  output.removeAttribute('tabindex')
   loading.hidden = false
   stages.replaceChildren()
   output.scrollTop = 0
