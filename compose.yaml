@@ -1,0 +1,39 @@
+name: chronos
+services:
+  app:
+    image: chronos:${CHRONOS_REVISION:?Set CHRONOS_REVISION}
+    build: .
+    env_file: .env
+    environment:
+      CHRONOS_INDEX_DIR: /index
+      HF_HOME: /model-cache
+      HF_HUB_OFFLINE: "1"
+      CHRONOS_DEV: "0"
+    ports:
+      - "127.0.0.1:8308:8000"
+    volumes:
+      - "${CHRONOS_INDEX_DIR:?Set CHRONOS_INDEX_DIR}:/index:ro"
+      - ./model-cache:/model-cache:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    cpus: 0.75
+    mem_limit: 1152m
+    memswap_limit: 1280m
+    oom_score_adj: 500
+    pids_limit: 128
+    restart: on-failure:3
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=4).close()"]
+      interval: 30s
+      timeout: 5s
+      start_period: 90s
+      retries: 3
+    logging:
+      options:
+        max-size: 5m
+        max-file: "2"
