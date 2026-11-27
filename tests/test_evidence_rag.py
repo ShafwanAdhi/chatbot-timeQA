@@ -62,3 +62,22 @@ def test_evidence_rejects_fabricated_quote():
     })
     with pytest.raises(ValueError, match="quote"):
         validate_selection(result, {"p": "Alice became Mayor in 2010."})
+
+
+def test_invalid_expansion_query_is_a_model_error_not_abstention():
+    from chronos.evidence_rag import evidence_answer
+    from chronos.llm import ProviderError
+
+    def structured(schema, *args, **kwargs):
+        if schema.__name__ == "EvidenceSelection":
+            return schema(candidates=[], selected=None)
+        raise ProviderError("GROQ_INVALID_OUTPUT", "TemporalQuery")
+
+    hit = SimpleNamespace(passage=Passage("p", "doc", "ctx", 0, "Alice.", "", "", None))
+    retriever = SimpleNamespace(expand_history=lambda hits, *args, **kwargs: hits)
+    trace = {}
+    with pytest.raises(ProviderError, match="GROQ_INVALID_OUTPUT"):
+        evidence_answer(SimpleNamespace(structured=structured), retriever, "What position did Alice hold?",
+                        [hit], object(), trace)
+    assert trace["initial_answer"] is None
+    assert trace["expansion_error"] == "GROQ_INVALID_OUTPUT"

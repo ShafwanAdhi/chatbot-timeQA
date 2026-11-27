@@ -80,7 +80,7 @@ def evidence_answer(
             if error.code != "GROQ_INVALID_OUTPUT":
                 raise
             trace["expansion_error"] = error.code
-            return None, hits
+            raise
         if contains_phrase(question, query.subject):
             search = f"{query.subject.replace('_', ' ')} {query.relation.replace('_', ' ')}"
             expanded = retriever.expand_history(hits, search, source=source)
