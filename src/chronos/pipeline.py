@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 from chronos.anchored import extract_anchored
 from chronos.extraction import CLAUSE_BREAK, NEGATION, TemporalFact, extract_facts, relation_key, review_facts
-from chronos.llm import Groq, direct_answer, parse_query
+from chronos.llm import Groq, ProviderError, direct_answer, parse_query
 from chronos.passages import Passage
 from chronos.reasoner import classify, has_partial_time_match, reason
 from chronos.retrieval import HybridRetriever
@@ -174,16 +174,28 @@ def ask(
                 if trace is not None:
                     trace["answer_hint"] = hint or None
             key = normalize(hint)
-            denied = any(
-                item.fact.polarity == "NEGATED"
-                and normalize(item.fact.object) == key
+            blocked = {normalize(conflict) for conflict in result.conflicts}
+            blocked.update(
+                normalize(item.fact.object) for item in facts
+                if item.fact.polarity == "NEGATED"
                 and normalize(item.fact.subject) == normalize(query.subject)
                 and relation_key(item.fact.relation) == relation_key(query.relation)
                 and classify(overlap_query, item.fact) != "MISMATCH"
                 for item in facts
             )
-            if key and not denied and key not in map(normalize, result.conflicts):
+            if key and key not in blocked:
                 proposal = proposal_reference(hint, query.subject, passages)
+                if proposal is None:
+                    try:
+                        label = (direct_answer(groq, question, passages, source_label_hint=hint) or "").strip()
+                    except ProviderError as error:
+                        if trace is not None:
+                            trace["source_label_error"] = error.code
+                    else:
+                        if trace is not None:
+                            trace["source_label"] = label or None
+                        if normalize(label) not in blocked:
+                            proposal = proposal_reference(label, query.subject, passages)
             if proposal is not None:
                 status = "UNVERIFIED"
     if trace is not None:

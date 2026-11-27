@@ -50,7 +50,7 @@ def test_unverified_answer_reuses_proposal_and_requires_a_nonnegative_reference(
         ("FactBatch", {"facts": [denial] if "Alice met" in text else []}),
         ("DirectAnswer", {"answer": "AIK"}),
         ("FactBatch", {"facts": []}),
-    ])
+    ] + ([("DirectAnswer", {"answer": None})] if status == "INSUFFICIENT_EVIDENCE" and "Alice met" not in text else []))
 
     def structured(schema, prompt, payload, **kwargs):
         name, response = next(responses)
@@ -64,6 +64,34 @@ def test_unverified_answer_reuses_proposal_and_requires_a_nonnegative_reference(
     assert answer.status == status
     assert [item.quote for item in answer.evidence] == ([text] if status == "UNVERIFIED" else [])
     assert trace["answers_before_unverified"] == []
+    assert next(responses, None) is None
+
+
+def test_unverified_proposal_can_use_the_sources_wording():
+    quote = "Alice was elected to the state senate in 2011."
+    passage = Passage("p", "d", "c", 0, quote, "", "", None)
+    responses = iter([
+        ("TemporalQuery", dict(subject="Alice", relation="position_held", operator="AT",
+                               start="2011", end=None, anchors=[], coverage="ANY")),
+        ("FactBatch", {"facts": []}),
+        ("DirectAnswer", {"answer": "State Senator"}),
+        ("FactBatch", {"facts": []}),
+        ("DirectAnswer", {"answer": "state senate"}),
+    ])
+
+    def structured(schema, prompt, payload, **kwargs):
+        name, response = next(responses)
+        assert schema.__name__ == name
+        if response == {"answer": "state senate"}:
+            assert payload["answer_hint"] == "State Senator"
+        return schema.model_validate(response)
+
+    answer = ask(SimpleNamespace(retrieve=lambda *a, **kw: [SimpleNamespace(passage=passage)]),
+                 SimpleNamespace(structured=structured), "What position did Alice hold in 2011?",
+                 allow_unverified_answer=True)
+    assert answer.status == "UNVERIFIED"
+    assert answer.answers == ["state senate"]
+    assert answer.evidence[0].quote == quote
     assert next(responses, None) is None
 
 

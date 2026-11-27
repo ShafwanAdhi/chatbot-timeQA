@@ -13,7 +13,7 @@ from subprocess import check_output
 from time import monotonic, sleep
 from types import SimpleNamespace
 
-from chronos.llm import DIRECT_PROMPT, direct_answer
+from chronos.llm import DIRECT_PROMPT, SOURCE_LABEL_PROMPT, direct_answer
 from chronos.timeqa import REVISION, SOURCES, iter_rows, project_context, source_digest
 
 PUNCTUATION = str.maketrans("", "", string.punctuation)
@@ -158,6 +158,8 @@ def run(args):
         prompt = QUERY_PROMPT + ANCHORED_PROMPT + REVIEW_PROMPT + ANCHOR_REVIEW_INSTRUCTION
     elif args.method == "e3" and args.fact_strategy == "scoped-time":
         prompt += ANCHOR_REVIEW_INSTRUCTION + RELATIVE_REVIEW_INSTRUCTION
+    if args.method == "e3" and args.allow_unverified_answer:
+        prompt += SOURCE_LABEL_PROMPT
     metadata = {
         "kind": "manifest", "revision": check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "dataset_revision": REVISION, "sources": hashes, "split": args.split, "seed": args.seed,
