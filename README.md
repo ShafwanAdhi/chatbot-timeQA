@@ -34,7 +34,7 @@ $env:CHRONOS_INDEX_DIR = 'artifacts/<generation>'
 uv run --locked uvicorn chronos.api:app_from_env --factory --host 127.0.0.1
 ```
 
-Open http://127.0.0.1:8000 to ask a question and see the answer with its source quotes.
+Open http://127.0.0.1:8000 to ask a question, see source quotes, and expand the pipeline details. One FastAPI process serves the web assets and API. The demo uses the legacy CHRONOS pipeline against the configured TimeQA corpus.
 
 For a local `.env`, add `--env-file .env` to `uv run`. From another terminal:
 
@@ -46,7 +46,7 @@ Invoke-RestMethod http://127.0.0.1:8000/api/v1/ask -Method Post -ContentType app
 } | ConvertTo-Json)
 ```
 
-The ask endpoint returns a cited `SUPPORTED` answer or `INSUFFICIENT_EVIDENCE`. Configuration, timeout, and quota errors have distinct HTTP status and error codes. Health reports Groq configuration without making a paid call. Set `CHRONOS_DEV=1` before startup to enable `POST /api/v1/retrieve` for rank inspection.
+The ask endpoint returns `SUPPORTED`, `TENTATIVE`, `UNVERIFIED`, or `INSUFFICIENT_EVIDENCE`. The browser uses `POST /api/v1/ask/trace` with the same request fields to fetch the result and pipeline details in one call. Configuration, timeout, and quota errors have distinct HTTP status and error codes. Health reports Groq configuration without making a paid call. Set `CHRONOS_DEV=1` before startup to enable `POST /api/v1/retrieve` for standalone rank inspection.
 
 For calendar queries, CHRONOS accepts any provable overlap, including a source interval ending somewhere in the requested year. An explicit whole-period request requires coverage of the entire period. `BEFORE` and `AFTER` exclude the specified cutoff period.
 

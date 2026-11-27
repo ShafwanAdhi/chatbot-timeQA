@@ -1,0 +1,115 @@
+import { element, showDetails, sourceLink } from './details.js'
+
+const byId = id => document.getElementById(id)
+const form = byId('ask')
+const field = byId('question')
+const submit = byId('submit')
+const feedback = byId('feedback')
+const output = byId('output')
+const stages = byId('stages')
+const detailState = byId('detail-state')
+
+const statuses = {
+  SUPPORTED: ['Terverifikasi', ''],
+  TENTATIVE: ['Sementara', 'Tanggal pada sumber belum cukup presisi.'],
+  UNVERIFIED: ['Belum terverifikasi', 'Kutipan menunjukkan penyebutan dalam sumber. Hubungan dengan waktu yang ditanya belum terverifikasi.'],
+  INSUFFICIENT_EVIDENCE: ['Bukti tidak cukup', 'Coba sertakan subjek dan waktu yang lebih spesifik.'],
+}
+const errors = {
+  INVALID_INPUT: 'Masukkan pertanyaan antara 1 dan 2.000 karakter.',
+  GROQ_RATE_LIMIT: 'Kuota Groq tercapai. Coba lagi nanti.',
+  GROQ_TIMEOUT: 'Model terlalu lama merespons. Coba kirim ulang.',
+  GROQ_NOT_CONFIGURED: 'Kunci Groq belum dikonfigurasi di server.',
+  GROQ_AUTH: 'Server gagal mengautentikasi ke Groq.',
+  GROQ_INVALID_OUTPUT: 'Respons model tidak valid. Coba kirim ulang.',
+  INDEX_NOT_READY: 'Indeks TimeQA belum siap.',
+  ENCODER_NOT_READY: 'Encoder TimeQA belum siap.',
+}
+
+async function checkHealth() {
+  const badge = byId('health')
+  let ready = false
+  try {
+    const response = await fetch('/health', {cache: 'no-store'})
+    ready = response.ok && (await response.json()).status === 'ready'
+  } catch {
+    // Submission can still surface the endpoint-specific error.
+  }
+  badge.dataset.state = ready ? 'ready' : 'unavailable'
+  badge.textContent = ready ? 'Layanan siap' : 'Layanan belum siap'
+}
+
+function showResult(question, data) {
+  const {result, trace} = data
+  const [status, qualification] = statuses[result.status]
+  byId('asked').textContent = question
+  byId('result-status').textContent = status
+  byId('result-status').dataset.status = result.status
+  byId('answer').textContent = result.answer || 'Jawaban belum ditemukan'
+  byId('qualification').textContent = qualification
+  byId('qualification').hidden = !qualification
+  byId('conflicts').hidden = !result.conflicts.length
+  byId('conflicts').textContent = 'Bukti bertentangan untuk ' + result.conflicts.join(', ')
+  const evidence = byId('evidence')
+  evidence.replaceChildren()
+  for (const item of result.evidence) {
+    const entry = element('li')
+    entry.append(element('blockquote', item.quote))
+    const link = sourceLink(item.source_url)
+    if (link) entry.append(link)
+    evidence.append(entry)
+  }
+  byId('sources').hidden = !result.evidence.length
+  showDetails(stages, trace, result, status)
+  detailState.hidden = true
+  byId('result').hidden = false
+  return status
+}
+
+byId('example').addEventListener('click', () => {
+  field.value = 'What position did Louis Sauerhering hold from 1877 to 1889?'
+  field.focus()
+})
+
+form.addEventListener('submit', async event => {
+  event.preventDefault()
+  if (submit.disabled) return
+  feedback.classList.remove('visually-hidden')
+  const question = field.value.trim()
+  if (!question) {
+    feedback.dataset.error = 'true'
+    feedback.textContent = errors.INVALID_INPUT
+    field.focus()
+    return
+  }
+  submit.disabled = true
+  byId('welcome').hidden = true
+  byId('result').hidden = true
+  stages.replaceChildren()
+  detailState.hidden = false
+  detailState.textContent = 'Menunggu hasil pipeline.'
+  feedback.dataset.error = 'false'
+  feedback.textContent = 'Menganalisis pertanyaan dan mencari bukti TimeQA...'
+  output.setAttribute('aria-busy', 'true')
+  try {
+    const response = await fetch('/api/v1/ask/trace', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({question}),
+    })
+    const data = await response.json()
+    if (!response.ok) throw new Error(errors[data.error?.code] || 'Permintaan gagal. Coba lagi.')
+    feedback.textContent = showResult(question, data)
+    feedback.classList.add('visually-hidden')
+  } catch (error) {
+    feedback.dataset.error = 'true'
+    feedback.textContent = error instanceof Error && Object.values(errors).includes(error.message)
+      ? error.message : 'Layanan gagal merespons. Coba lagi.'
+    detailState.textContent = 'Detail proses tidak tersedia untuk permintaan ini.'
+  } finally {
+    submit.disabled = false
+    output.setAttribute('aria-busy', 'false')
+  }
+})
+
+checkHealth()

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CHRONOS | Tanya TimeQA</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <h1><span class="brand-mark" aria-hidden="true"></span>CHRONOS</h1>
+      <span id="health" class="health" data-state="checking" role="status">Memeriksa layanan</span>
+    </header>
+    <div class="workspace">
+      <div class="workspace-title">
+        <h2>Tanya TimeQA</h2>
+        <p>Pencarian pada korpus TimeQA</p>
+      </div>
+      <div class="columns">
+        <section class="conversation" aria-label="Pertanyaan dan jawaban">
+          <div class="output" id="output" aria-busy="false">
+            <div id="welcome" class="welcome">
+              <span class="time-mark" aria-hidden="true"></span>
+              <h3>Apa yang ingin kamu ketahui?</h3>
+              <p>Tanyakan siapa, di mana, atau apa pada waktu tertentu.</p>
+              <button type="button" class="example" id="example">Coba pertanyaan tentang Louis Sauerhering <span aria-hidden="true">&#8599;</span></button>
+            </div>
+            <article id="result" class="result" aria-labelledby="answer" hidden>
+              <p id="asked" class="asked"></p>
+              <p id="result-status" class="result-status"></p>
+              <h3 id="answer"></h3>
+              <p id="qualification" class="qualification"></p>
+              <p id="conflicts" class="qualification" hidden></p>
+              <section id="sources" aria-labelledby="sources-heading" hidden>
+                <h4 id="sources-heading">Kutipan sumber</h4>
+                <ul id="evidence" class="evidence"></ul>
+              </section>
+            </article>
+            <div id="feedback" class="feedback" role="status" aria-live="polite"></div>
+          </div>
+          <form id="ask" class="composer">
+            <label for="question">Pertanyaan</label>
+            <div class="composer-row">
+              <textarea id="question" name="question" rows="2" maxlength="2000" required placeholder="Ketik pertanyaan tentang suatu waktu..."></textarea>
+              <button type="submit" id="submit">Tanya <span aria-hidden="true">&#8593;</span></button>
+            </div>
+          </form>
+        </section>
+        <aside class="details" aria-labelledby="details-title">
+          <h3 id="details-title">Detail proses</h3>
+          <p id="detail-state">Output tiap tahap muncul setelah pertanyaan dijawab.</p>
+          <div id="stages"></div>
+        </aside>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

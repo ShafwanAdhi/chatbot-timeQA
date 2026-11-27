@@ -28,7 +28,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-chronos = ["index.html"]
+chronos = ["web/index.html", "web/assets/*"]
 
 [[tool.uv.index]]
 name = "pytorch-cpu"

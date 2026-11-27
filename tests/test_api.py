@@ -92,9 +92,13 @@ async def test_ask_runs_real_retrieval_with_mock_groq(tmp_path, monkeypatch):
         assert trace["reasoning"]["recovery_attempted"] is False
         assert calls == ["TemporalQuery", "FactBatch"] * 2
         partial = {"question": "What office did Almgren hold in Aug 1965?"}
-        response = await client.post("/api/v1/ask", json=partial)
-        assert response.status_code == 200 and response.json()["status"] == "TENTATIVE"
-        assert response.json()["evidence"]
+        response = await client.post("/api/v1/ask/trace", json=partial)
+        assert response.status_code == 200 and response.json()["result"]["status"] == "TENTATIVE"
+        assert response.json()["result"]["evidence"]
+        reasoning = response.json()["trace"]["reasoning"]
+        assert reasoning["recovery_attempted"] and reasoning["partial_time_attempted"]
+        assert reasoning["answer_hint"] is None
+        assert reasoning["before_recovery"] == reasoning["after_recovery"] == []
         strict = await client.post("/api/v1/ask", json=partial | {"allow_partial_time": False})
         assert strict.status_code == 200 and strict.json()["status"] == "INSUFFICIENT_EVIDENCE"
         abstention = await client.post("/api/v1/ask", json={"question": "Before he retired?"})
@@ -125,6 +129,8 @@ async def test_server_reports_missing_dependencies(tmp_path):
         assert page.status_code == 200
         assert page.headers["content-type"].startswith("text/html")
         assert '<label for="question">' in page.text
+        for asset in ("styles.css", "app.js", "details.js"):
+            assert (await client.get(f"/assets/{asset}")).status_code == 200
         health = await client.get("/health")
         assert health.status_code == 503
         assert health.json()["components"]["index"] == "unavailable"
