@@ -8,6 +8,26 @@ from chronos.temporal import date_mentions
 from test_llm import completion
 
 
+@pytest.mark.parametrize(("previous", "named_date", "eligible"), [
+    ("Alice was elected to the council at the inaugural session on 25 October 2017.", "2017-10-25", True),
+    ("Alice was elected at the 2016 session on 25 October 2017.", "2017-10-25", False),
+    ("Alice attended the session and resigned on 25 October 2017.", "2017-10-25", False),
+    ("Alice was elected to the council at the inaugural session on 25 October 2017.", "2017-10", False),
+])
+def test_same_session_appointment_uses_only_the_preceding_session_date(previous, named_date, eligible):
+    clause = "In the same session, she succeeded Ben to become the chair."
+    text = f"{previous} {clause}"
+    passage = Passage("p", "d", "c", 0, text, "hash", "idx", None)
+    fact = dict(source_id="1.2", subject="Alice", relation="position_held", object="chair",
+                kind="POINT", start=named_date, end=None, polarity="AFFIRMED", quote=clause)
+    waiting = []
+    with httpx.Client(transport=httpx.MockTransport(lambda _: completion({"facts": [fact]}))) as client:
+        assert extract_facts(Groq("key", client), [passage], "position_held", review=waiting) == []
+    assert [item.fact.quote for item in waiting] == ([text] if eligible else [])
+    if eligible:
+        assert waiting[0].anchors["start"]["text"] == "25 October 2017"
+
+
 @pytest.mark.parametrize(("text", "quote", "source_id", "relation", "obj", "start", "end", "expected"), [
     ("In 1991 he was appointed for two years as guest-professor at University of Applied Arts Vienna.",
      None, "1", "employer", "University of Applied Arts Vienna", "1991", "1993", ("POINT", "1991", None)),

@@ -61,6 +61,13 @@ def test_answer_order_follows_evidence_rank_instead_of_spelling():
     assert reason(query(), facts).answers == ["Treasurer", "Advisor"]
 
 
+def test_whole_window_evidence_ranks_ahead_of_a_boundary_overlap():
+    constraint = query("BETWEEN", "1966-02", "1967-02")
+    facts = [grounded(fact(end="1966-03", object="Previous head")),
+             grounded(fact(start="1965", end="1968", object="Head", source="p2"))]
+    assert reason(constraint, facts).answers == ["Head", "Previous head"]
+
+
 @pytest.mark.parametrize(("constraint", "evidence", "expected"), [
     (query(start="1967-12-31"), fact(), True),
     (query(start="1967-12-31"), fact("1967", None, kind="POINT"), True),

@@ -42,6 +42,8 @@ INDIRECT = re.compile(rf"\b(?:who|which|{NON_ASSERTIVE})\b", re.I)
 DAY_COUNTS = {word: i for i, word in enumerate("one two three four five six seven".split(), 1)}
 RELATIVE_DAY = re.compile(r"(?:^|(?<=[.!?]))\s*(?P<count>[0-9]{1,2}|one|two|three|four|five|six|seven)"
                           r"\s+days?\s+later\b", re.I)
+SAME_SESSION = re.compile(r"^In the same session\s*,", re.I)
+DATED_SESSION = re.compile(r"\bat (?:the )?[\w -]*\bsession(?: of [\w -]+)?\s+on\s*$", re.I)
 
 
 def relation_key(text: str) -> str:
@@ -199,6 +201,21 @@ def _reviewable_period(fact: TemporalFact, quote: str) -> bool:
                       normalize(quote[:start])) is not None
         )
     return False
+
+
+def _same_session_anchors(fact: TemporalFact, quote: str, clause: str) -> dict | None:
+    # ponytail: resolve explicit same-session appointments only. Other event references need evidence rules.
+    previous = quote[:-len(clause)]
+    dates = list(date_mentions(previous))
+    if (relation_key(fact.relation) != "position_held" or fact.kind != "POINT" or len(dates) != 1
+            or not re.search(r"\.\s+$", previous) or list(date_mentions(clause))):
+        return None
+    value, left, right = dates[0]
+    if (value != fact.start or not DATED_SESSION.search(previous[:left])
+            or not re.fullmatch(r"\s*\.\s*", previous[right:])):
+        return None
+    return {"relation": {"text": clause, "offset": len(previous)},
+            "start": {"text": previous[left:right], "offset": left, "value": value}}
 
 
 def _source_object(fact: TemporalFact, quote: str) -> str:
@@ -385,14 +402,22 @@ def extract_facts(
         if resolved_object:
             record["resolved_object"] = obj
             fact = fact.model_copy(update={"object": obj})
-        exact_time = _grounds_time(fact, quote)
+        anchors = None
+        session_clause = CLAUSE_BREAK.split(quote)[-1]
+        if SAME_SESSION.match(session_clause):
+            if not adjacent and not prefix.strip() and previous_start < start:
+                quote = source.text[previous_start:start] + quote
+            anchors = _same_session_anchors(fact, quote, session_clause)
+            if anchors is None:
+                record["decision"] = "time_not_linked"
+                continue
+        exact_time = anchors is None and _grounds_time(fact, quote)
         # ponytail: handle coordinated object/date pairs; richer syntax needs scoped evidence review.
         coordinated_time = not exact_time and any(
             contains_phrase(clause, fact.object) and _grounds_time(fact, clause)
             for clause in re.split(r",\s+and\s+", quote, flags=re.I)
         )
-        anchors = None
-        if not (exact_time or coordinated_time or _reviewable_period(fact, quote)):
+        if not (anchors or exact_time or coordinated_time or _reviewable_period(fact, quote)):
             record["decision"] = "time_not_linked"
             if not scoped_time or review is None:
                 continue
@@ -440,7 +465,9 @@ def extract_facts(
                 review.append(entry)
                 record["decision"] = "review_candidate"
                 if anchors:
-                    record["scoped_time"] = {"fact": entry.fact.model_dump(), "anchors": anchors}
+                    record["same_session" if SAME_SESSION.match(session_clause) else "scoped_time"] = {
+                        "fact": entry.fact.model_dump(), "anchors": anchors,
+                    }
                 if adjacent:
                     record["adjacent_spans"] = True
                 continue

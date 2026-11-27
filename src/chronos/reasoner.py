@@ -91,6 +91,8 @@ def _reason(query: TemporalQuery, facts: list[GroundedFact], *, partial: bool) -
             negative.setdefault(key, []).append(grounded)
 
     answers, evidence, conflicts = [], [], []
+    full = query.model_copy(update={"coverage": "FULL"}) if query.operator == "BETWEEN" else None
+    whole_window = set()
     lo, hi = window
     for key, candidates in positive.items():
         answer = candidates[0].fact.object
@@ -110,4 +112,8 @@ def _reason(query: TemporalQuery, facts: list[GroundedFact], *, partial: bool) -
         if kept:
             answers.append(answer)
             evidence.extend(kept)
+            if full is not None and any(classify(full, item.fact) == "MATCH" for item in kept):
+                whole_window.add(answer)
+    if whole_window:
+        answers.sort(key=lambda answer: answer not in whole_window)
     return Reasoned(answers, evidence, conflicts)
