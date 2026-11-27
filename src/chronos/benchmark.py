@@ -23,6 +23,20 @@ def normalize_answer(value: str) -> str:
     return " ".join(re.sub(r"\b(a|an|the)\b", " ", value.lower().translate(PUNCTUATION)).split())
 
 
+def select_legacy_label(baseline: str | None, result: dict) -> str | None:
+    if not baseline or result["status"] != "SUPPORTED" or result["conflicts"] or len(result["answers"]) != 1:
+        return baseline
+    label, = result["answers"]
+    left, right = (f" {normalize_answer(value)} " for value in (baseline, label))
+    if not left.strip() or not right.strip() or left == right or not (left in right or right in left):
+        return baseline
+    for evidence in result["evidence"]:
+        quote = f" {normalize_answer(evidence['quote'])} "
+        if evidence["answer"] == label and left in quote and right in quote:
+            return label
+    return baseline
+
+
 def quota_wait_seconds(header: str) -> int:
     return int(header) if re.fullmatch(r"[0-9]{1,9}", header) else 35
 
@@ -116,7 +130,7 @@ def run(args):
     from chronos.extraction import (
         ANCHOR_REVIEW_INSTRUCTION, EXTRACTION_PROMPT, RECOVERY_INSTRUCTION, RELATIVE_REVIEW_INSTRUCTION, REVIEW_PROMPT,
     )
-    from chronos.llm import DEFAULT_MODEL, QUERY_PROMPT, Groq, ProviderError
+    from chronos.llm import DEFAULT_MODEL, QUERY_PROMPT, DirectAnswer, Groq, ProviderError
     from chronos.pipeline import ask
     from chronos.retrieval import HybridRetriever
 
@@ -126,6 +140,14 @@ def run(args):
         raise ValueError("top-k must be between 1 and 30")
     if args.request_interval < 0:
         raise ValueError("request interval must be nonnegative")
+    legacy_label = args.method == "legacy-label"
+    e3 = args.method in ("e3", "legacy-label")
+    if legacy_label and (args.fact_strategy != "legacy" or args.relation_history):
+        raise ValueError("legacy-label requires legacy extraction without relation history")
+    if args.extractor_model and (args.method == "e1" or (e3 and args.fact_strategy == "anchored")):
+        raise ValueError("extractor model requires FactBatch extraction")
+    partial = legacy_label or args.allow_partial_time
+    unverified = legacy_label or args.allow_unverified_answer
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
         raise ValueError("GROQ_API_KEY is required")
@@ -155,13 +177,13 @@ def run(args):
     prompt = DIRECT_PROMPT if args.method == "e1" else (
         QUERY_PROMPT + EXTRACTION_PROMPT + REVIEW_PROMPT + DIRECT_PROMPT + RECOVERY_INSTRUCTION
     )
-    if args.method == "e3" and args.fact_strategy == "anchored":
+    if e3 and args.fact_strategy == "anchored":
         prompt = QUERY_PROMPT + ANCHORED_PROMPT + REVIEW_PROMPT + ANCHOR_REVIEW_INSTRUCTION
-    elif args.method == "e3" and args.fact_strategy == "scoped-time":
+    elif e3 and args.fact_strategy == "scoped-time":
         prompt += ANCHOR_REVIEW_INSTRUCTION + RELATIVE_REVIEW_INSTRUCTION
-    if args.method == "e3" and args.allow_unverified_answer:
+    if e3 and unverified:
         prompt += SOURCE_LABEL_PROMPT
-    if args.method == "e3" and args.relation_history:
+    if e3 and args.relation_history:
         prompt += HISTORY_PROMPT + ANCHOR_REVIEW_INSTRUCTION
     if args.method == "challenge":
         prompt = DIRECT_PROMPT + QUERY_PROMPT + EXTRACTION_PROMPT + REVIEW_PROMPT + CHALLENGE_PROMPT
@@ -176,15 +198,15 @@ def run(args):
         "case_filter": "include" if args.cases else "exclude_pages" if case_file else None,
         "pinned_passages": sha256(args.pin_passages.read_bytes()).hexdigest() if args.pin_passages else None,
         "expand_neighbors": args.expand_neighbors,
-        "fact_strategy": args.fact_strategy if args.method == "e3" else None,
+        "fact_strategy": args.fact_strategy if e3 else None,
     }
-    if args.allow_partial_time:
+    if partial:
         metadata["allow_partial_time"] = True
-    if args.allow_unverified_answer:
+    if unverified:
         metadata["allow_unverified_answer"] = True
     if args.relation_history:
         metadata["relation_history"] = True
-    if args.method == "challenge":
+    if args.method == "challenge" or (e3 and args.extractor_model):
         metadata["extractor_model"] = args.extractor_model or model
     args.output.parent.mkdir(parents=True, exist_ok=True)
     metrics = {"all": Counter(), "easy": Counter(), "hard": Counter()}
@@ -243,7 +265,7 @@ def run(args):
         if not args.resume:
             write(metadata)
         groq = Groq(api_key, client, model)
-        extractor = Groq(api_key, client, args.extractor_model or model) if args.method == "challenge" else groq
+        extractor = Groq(api_key, client, args.extractor_model) if args.extractor_model else groq
         retriever = HybridRetriever(E5Encoder())
         for source in sources:
             for row in select_rows(args.raw_dir, source, args.limit_per_level, args.seed,
@@ -273,12 +295,31 @@ def run(args):
                     else:
                         fixed = SimpleNamespace(retrieve=lambda *_args, **_kwargs: hits,
                                                 expand_history=retriever.expand_history)
-                        answers = ask(
-                            fixed, groq, row.question, args.top_k, source=context,
-                            trace=trace, fact_strategy=args.fact_strategy, allow_partial_time=args.allow_partial_time,
-                            allow_unverified_answer=args.allow_unverified_answer,
-                            relation_history=args.relation_history,
-                        ).answers
+                        baseline = None
+                        if legacy_label:
+                            direct = direct_answer(groq, row.question, passages)
+                            baseline = DirectAnswer(answer=direct if direct and direct.strip() else None)
+                        try:
+                            result = ask(
+                                fixed, groq, row.question, args.top_k, source=context,
+                                trace=trace, fact_strategy=args.fact_strategy, allow_partial_time=partial,
+                                allow_unverified_answer=unverified, relation_history=args.relation_history,
+                                extractor=extractor, baseline=baseline,
+                            )
+                        except ProviderError as exc:
+                            if not legacy_label or exc.code != "GROQ_INVALID_OUTPUT":
+                                raise
+                            trace["legacy_error"] = exc.code
+                            trace["legacy_failed_stage"] = exc.stage
+                            result = None
+                        if legacy_label:
+                            legacy = result.model_dump() if result is not None else None
+                            selected = select_legacy_label(baseline.answer, legacy) if legacy else baseline.answer
+                            trace.update(baseline_answer=baseline.answer, legacy=legacy,
+                                         baseline_overridden=selected != baseline.answer)
+                            answers = [selected] if selected else []
+                        else:
+                            answers = result.answers
                 except ProviderError as exc:
                     if exc.code != "GROQ_INVALID_OUTPUT":
                         raise ValueError(f"{exc.code} on {row.key}. Resume this report with --resume.") from exc
@@ -340,8 +381,8 @@ def run(args):
 
 def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--split", choices=("train", "dev", "test"), default="dev")
-    parser.add_argument("--method", choices=("e1", "e3", "challenge"), default="e3")
-    parser.add_argument("--extractor-model", help="Fact extractor model for the challenge method")
+    parser.add_argument("--method", choices=("e1", "e3", "challenge", "legacy-label"), default="e3")
+    parser.add_argument("--extractor-model", help="Model for FactBatch extraction")
     parser.add_argument("--fact-strategy", choices=("legacy", "anchored", "scoped-time"), default="legacy")
     parser.add_argument("--allow-partial-time", action="store_true", help="Score qualified temporal answers")
     parser.add_argument("--allow-unverified-answer", action="store_true", help="Score cited RAG proposals on abstention")

@@ -35,9 +35,10 @@ def direct_answer(groq, question, passages, *, source_label_hint: str | None = N
 
 
 class ProviderError(Exception):
-    def __init__(self, code: str):
+    def __init__(self, code: str, stage: str | None = None):
         super().__init__(code)
         self.code = code
+        self.stage = stage
 
 
 class Groq:
@@ -101,7 +102,7 @@ class Groq:
             except (ValueError, KeyError, IndexError, TypeError):
                 if attempt == 0:
                     messages.append(retry_message)
-        raise ProviderError("GROQ_INVALID_OUTPUT")
+        raise ProviderError("GROQ_INVALID_OUTPUT", schema.__name__)
 
 
 QUERY_PROMPT = """Parse the English or Indonesian question without answering it.

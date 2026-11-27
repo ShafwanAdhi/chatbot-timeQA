@@ -1,6 +1,22 @@
 from chronos.benchmark import paired_scores, quota_wait_seconds, ranked_passage_hash, score
 
 
+def test_legacy_label_requires_one_supported_answer_in_a_shared_quote():
+    from chronos.benchmark import select_legacy_label
+
+    base = "Foreign Trade Minister"
+    label = "Minister of Trade and Industry (Foreign Trade Minister)"
+    result = dict(status="SUPPORTED", answers=[label], conflicts=[],
+                  evidence=[dict(answer=label, quote=f"Alice served as {label} from 1987 to 1991.")])
+    assert select_legacy_label(base, result) == label
+    assert select_legacy_label(None, result) is None
+    assert select_legacy_label(base, result | {"status": "TENTATIVE"}) == base
+    assert select_legacy_label(base, result | {"conflicts": [label]}) == base
+    assert select_legacy_label(base, result | {"answers": [label, "Mayor"]}) == base
+    assert select_legacy_label("Minister of Trade and Industry Affairs", result) == "Minister of Trade and Industry Affairs"
+    assert select_legacy_label(base, result | {"evidence": [{"answer": label, "quote": base}]}) == base
+
+
 def test_timeqa_scoring_uses_best_reference_and_empty_answer():
     assert score("The Chief-of-Staff", ("Chief of Staff", "Chief-of-Staff")) == (1, 1)
     assert score(None, ()) == (1, 1)

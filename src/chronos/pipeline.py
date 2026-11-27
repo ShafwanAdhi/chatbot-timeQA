@@ -9,7 +9,7 @@ from chronos.anchored import extract_anchored
 from chronos.extraction import (
     CLAUSE_BREAK, NEGATION, GroundedFact, TemporalFact, extract_facts, relation_key, review_facts,
 )
-from chronos.llm import Groq, ProviderError, direct_answer, parse_query
+from chronos.llm import DirectAnswer, Groq, ProviderError, direct_answer, parse_query
 from chronos.passages import Passage
 from chronos.reasoner import classify, has_partial_time_match, reason
 from chronos.retrieval import Hit, HybridRetriever
@@ -94,6 +94,8 @@ def ask(
     allow_partial_time: bool = False,
     allow_unverified_answer: bool = False,
     relation_history: bool = False,
+    extractor: Groq | None = None,
+    baseline: DirectAnswer | None = None,
 ) -> Answer:
     mode = "closed_context" if source is not None else "corpus_rag"
     query = parse_query(groq, question)
@@ -119,7 +121,7 @@ def ask(
             if "fact" in record:
                 record["temporal_match"] = classify(query, TemporalFact.model_validate(record["fact"]))
     elif hits:
-        facts = extract_facts(groq, passages, query.relation, subject=query.subject, window=window,
+        facts = extract_facts(extractor or groq, passages, query.relation, subject=query.subject, window=window,
                               review=candidates, trace=decisions, scoped_time=scoped_time)
     if trace is not None:
         trace["direct_fact_count"] = len(facts)
@@ -158,13 +160,13 @@ def ask(
         trace["answers_before_recovery"] = result.answers
     recovery, hint = [], ""
     if fact_strategy != "anchored" and passages and not result.answers:
-        hint = (direct_answer(groq, question, passages) or "").strip()
+        hint = ((baseline.answer if baseline is not None else direct_answer(groq, question, passages)) or "").strip()
         if trace is not None:
             trace["answer_hint"] = hint or None
         if normalize(hint):
             decisions = []
             recovered = extract_facts(
-                groq, passages, query.relation, subject=query.subject, window=window,
+                extractor or groq, passages, query.relation, subject=query.subject, window=window,
                 review=recovery, trace=decisions, answer_hint=hint, scoped_time=scoped_time,
             )
             facts.extend(item for item in recovered if normalize(item.fact.object) == normalize(hint))
