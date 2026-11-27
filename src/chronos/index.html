@@ -84,7 +84,9 @@
         evidence.append(entry)
       }
       result.hidden = false
-      status.textContent = 'Jawaban ditemukan.' + warning
+      status.textContent = (data.status === 'TENTATIVE'
+        ? 'Jawaban sementara. Tanggal pada sumber kurang presisi untuk memastikan kecocokan.'
+        : 'Jawaban ditemukan.') + warning
     } catch {
       status.textContent = 'Layanan gagal merespons. Coba lagi.'
     } finally {

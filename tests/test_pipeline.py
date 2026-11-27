@@ -33,6 +33,37 @@ def test_answer_proposal_needs_source_and_temporal_match(date):
     assert [item.quote for item in answer.evidence] == ([quote] if date == "2011" else [])
 
 
+@pytest.mark.parametrize(("allow", "approved", "status"), [
+    (False, False, "INSUFFICIENT_EVIDENCE"),
+    (True, False, "INSUFFICIENT_EVIDENCE"),
+    (True, True, "TENTATIVE"),
+])
+def test_partial_time_returns_tentative_answer_only_after_review(allow, approved, status):
+    quote = "Alice appeared for AIK in 2011."
+    passage = Passage("p", "d", "c", 0, quote, "", "", None)
+    candidate = dict(source_id="1", subject="Alice", object="AIK", relation="played_for",
+                     kind="POINT", start="2011", end=None, polarity="AFFIRMED", quote=quote)
+    responses = iter([
+        ("TemporalQuery", dict(subject="Alice", relation="played_for", operator="AT",
+                               start="2011-08", end=None, anchors=[], coverage="ANY")),
+        ("FactBatch", {"facts": [candidate]}),
+        ("DirectAnswer", {"answer": None}),
+    ] + ([("FactReview", {"supported": [1] if approved else [], "rejected": []})] if allow else []))
+
+    def structured(schema, prompt, payload, **kwargs):
+        name, response = next(responses)
+        assert schema.__name__ == name
+        return schema.model_validate(response)
+
+    answer = ask(SimpleNamespace(retrieve=lambda *a, **kw: [SimpleNamespace(passage=passage)]),
+                 SimpleNamespace(structured=structured), "Who did Alice play for in Aug 2011?",
+                 allow_partial_time=allow)
+    assert answer.status == status
+    assert answer.answers == (["AIK"] if approved else [])
+    assert [item.quote for item in answer.evidence] == ([quote] if approved else [])
+    assert next(responses, None) is None
+
+
 @pytest.mark.parametrize(("recovery", "approved"), [(False, True), (True, True), (True, False)])
 def test_scoped_time_reviews_repaired_fact_in_both_extraction_paths(recovery, approved):
     quote = "In 1991 Alice was appointed for two years as guest professor at Acme."

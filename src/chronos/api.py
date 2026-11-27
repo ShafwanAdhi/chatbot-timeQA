@@ -23,6 +23,7 @@ from chronos.temporal import Structured
 class AskRequest(Structured):
     question: str = Field(min_length=1, max_length=2000, pattern=r"\S")
     top_k: int = Field(default=5, ge=1, le=30)
+    allow_partial_time: bool = True
 
 
 def _error(code: str, status: int) -> JSONResponse:
@@ -96,7 +97,8 @@ def create_app(
             return error
         if app.state.groq is None:
             return _error("GROQ_NOT_CONFIGURED", 503)
-        return ask(app.state.retriever, app.state.groq, request.question.strip(), request.top_k)
+        return ask(app.state.retriever, app.state.groq, request.question.strip(), request.top_k,
+                   allow_partial_time=request.allow_partial_time)
 
     if dev:
         @app.post("/api/v1/retrieve")

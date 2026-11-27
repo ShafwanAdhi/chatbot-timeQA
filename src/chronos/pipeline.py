@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from chronos.anchored import extract_anchored
 from chronos.extraction import TemporalFact, extract_facts, relation_key, review_facts
 from chronos.llm import Groq, direct_answer, parse_query
-from chronos.reasoner import classify, reason
+from chronos.reasoner import classify, has_partial_time_match, reason
 from chronos.retrieval import HybridRetriever
 from chronos.temporal import normalize
 from chronos.timeqa import SourceContext
@@ -21,7 +21,7 @@ class Evidence(BaseModel):
 
 
 class Answer(BaseModel):
-    status: Literal["SUPPORTED", "INSUFFICIENT_EVIDENCE"]
+    status: Literal["SUPPORTED", "TENTATIVE", "INSUFFICIENT_EVIDENCE"]
     answer: str | None
     answers: list[str]
     retrieval_mode: Literal["corpus_rag", "closed_context"]
@@ -33,6 +33,7 @@ def ask(
     retriever: HybridRetriever, groq: Groq, question: str, top_k: int = 5,
     *, source: SourceContext | None = None, trace: dict | None = None,
     fact_strategy: Literal["legacy", "anchored", "scoped-time"] = "legacy",
+    allow_partial_time: bool = False,
 ) -> Answer:
     mode = "closed_context" if source is not None else "corpus_rag"
     query = parse_query(groq, question)
@@ -95,12 +96,13 @@ def ask(
         result = reason(query, facts)
     if trace is not None:
         trace["answers_before_recovery"] = result.answers
+    recovery = []
     if fact_strategy != "anchored" and passages and not result.answers:
         hint = (direct_answer(groq, question, passages) or "").strip()
         if trace is not None:
             trace["answer_hint"] = hint or None
         if normalize(hint):
-            recovery, decisions = [], []
+            decisions = []
             recovered = extract_facts(
                 groq, passages, query.relation, subject=query.subject, window=window,
                 review=recovery, trace=decisions, answer_hint=hint, scoped_time=scoped_time,
@@ -119,7 +121,37 @@ def ask(
             result = reason(query, facts)
             if trace is not None:
                 trace["recovery"] = recovery_trace
+    if allow_partial_time and trace is not None:
+        trace["answers_before_partial_time"] = result.answers
+    if allow_partial_time and not result.answers:
+        uncertain = [
+            item for item in candidates + recovery
+            if normalize(item.fact.subject) == normalize(query.subject)
+            and relation_key(item.fact.relation) == relation_key(query.relation)
+        ]
+        possible = {
+            normalize(item.fact.object) for item in facts + uncertain
+            if item.fact.polarity == "AFFIRMED" and has_partial_time_match(query, item.fact)
+        }
+        review = [
+            item for item in uncertain
+            if normalize(item.fact.object) in possible and (
+                has_partial_time_match(query, item.fact) if item.fact.polarity == "AFFIRMED"
+                else classify(overlap_query, item.fact) != "MISMATCH"
+            )
+        ]
+        # ponytail: use the existing review budget, with conflicting evidence first.
+        review.sort(key=lambda item: (item.fact.polarity != "NEGATED", priority(item)))
+        partial_trace = {} if trace is not None else None
+        facts.extend(review_facts(groq, review, trace=partial_trace))
+        facts.sort(key=priority)
+        result = reason(query, facts, allow_partial_time=True)
+        if trace is not None:
+            trace["partial_time_review"] = partial_trace
+    status = ("TENTATIVE" if result.tentative else "SUPPORTED") if result.answers else "INSUFFICIENT_EVIDENCE"
     if trace is not None:
+        if allow_partial_time:
+            trace["answer_status"] = status
         trace["facts"] = [
             item.fact.model_dump() | {
                 "direct": item.direct, "temporal_match": classify(query, item.fact),
@@ -135,7 +167,7 @@ def ask(
         for item in result.evidence
     }
     return Answer(
-        status="SUPPORTED" if result.answers else "INSUFFICIENT_EVIDENCE",
+        status=status,
         answer="; ".join(result.answers) if result.answers else None,
         answers=result.answers,
         retrieval_mode=mode,

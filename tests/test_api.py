@@ -49,8 +49,11 @@ async def test_ask_runs_real_retrieval_with_mock_groq(tmp_path, monkeypatch):
                 })
             return completion({
                 "subject": "Almgren", "relation": "position_held", "operator": "AT",
-                "start": "1965", "end": None, "anchors": [], "coverage": "ANY",
+                "start": "1965-08" if "Aug" in payload["question"] else "1965",
+                "end": None, "anchors": [], "coverage": "ANY",
             })
+        if calls[-1] == "DirectAnswer":
+            return completion({"answer": None})
         return completion({"facts": [{
             "source_id": source["source_id"], "subject": "Almgren",
             "relation": "position_held", "object": source["text"].split()[2], "kind": "POINT",
@@ -75,6 +78,12 @@ async def test_ask_runs_real_retrieval_with_mock_groq(tmp_path, monkeypatch):
         }
         assert {item["answer"] for item in result["evidence"]} == set(result["answers"])
         assert calls == ["TemporalQuery", "FactBatch"]
+        partial = {"question": "What office did Almgren hold in Aug 1965?"}
+        response = await client.post("/api/v1/ask", json=partial)
+        assert response.status_code == 200 and response.json()["status"] == "TENTATIVE"
+        assert response.json()["evidence"]
+        strict = await client.post("/api/v1/ask", json=partial | {"allow_partial_time": False})
+        assert strict.status_code == 200 and strict.json()["status"] == "INSUFFICIENT_EVIDENCE"
         abstention = await client.post("/api/v1/ask", json={"question": "Before he retired?"})
         assert abstention.status_code == 200
         assert abstention.json()["status"] == "INSUFFICIENT_EVIDENCE"
@@ -86,8 +95,8 @@ async def test_ask_runs_real_retrieval_with_mock_groq(tmp_path, monkeypatch):
             response = await client.post("/api/v1/ask", json={"question": question})
             assert response.status_code == status
             assert response.json() == {"error": {"code": code}}
-    assert calls.count("FactBatch") == 1
-    assert calls.count("TemporalQuery") == 6
+    assert calls.count("FactBatch") == 3
+    assert calls.count("TemporalQuery") == 8
 
 
 @pytest.mark.anyio

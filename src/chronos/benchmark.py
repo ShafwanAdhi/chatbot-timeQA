@@ -171,6 +171,8 @@ def run(args):
         "expand_neighbors": args.expand_neighbors,
         "fact_strategy": args.fact_strategy if args.method == "e3" else None,
     }
+    if args.allow_partial_time:
+        metadata["allow_partial_time"] = True
     args.output.parent.mkdir(parents=True, exist_ok=True)
     metrics = {"all": Counter(), "easy": Counter(), "hard": Counter()}
     completed = set()
@@ -253,8 +255,10 @@ def run(args):
                         answers = [direct] if direct and direct.strip() else []
                     else:
                         fixed = SimpleNamespace(retrieve=lambda *_args, **_kwargs: hits)
-                        answers = ask(fixed, groq, row.question, args.top_k,
-                                      source=context, trace=trace, fact_strategy=args.fact_strategy).answers
+                        answers = ask(
+                            fixed, groq, row.question, args.top_k, source=context,
+                            trace=trace, fact_strategy=args.fact_strategy, allow_partial_time=args.allow_partial_time,
+                        ).answers
                 except ProviderError as exc:
                     if exc.code != "GROQ_INVALID_OUTPUT":
                         raise ValueError(f"{exc.code} on {row.key}. Resume this report with --resume.") from exc
@@ -318,6 +322,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--split", choices=("train", "dev", "test"), default="dev")
     parser.add_argument("--method", choices=("e1", "e3"), default="e3")
     parser.add_argument("--fact-strategy", choices=("legacy", "anchored", "scoped-time"), default="legacy")
+    parser.add_argument("--allow-partial-time", action="store_true", help="Score qualified temporal answers")
     parser.add_argument("--limit-per-level", type=int)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--top-k", type=int, default=5)
