@@ -10,6 +10,21 @@ from test_artifacts import FixtureEncoder, corpus
 from test_llm import completion
 
 
+def test_app_from_env_loads_numbered_groq_keys_in_order(monkeypatch):
+    from chronos import api
+
+    monkeypatch.setattr(api.os, "environ", {
+        "GROQ_API_KEY_10": "tenth",
+        "GROQ_API_KEY2": "second",
+        "GROQ_API_KEY": "primary",
+        "GROQ_API_KEY_OTHER": "ignored",
+    })
+    monkeypatch.setattr(api, "create_app", lambda directory, **kwargs: kwargs)
+    config = api.app_from_env()
+    assert config["api_key"] == "primary"
+    assert config["api_keys"] == ("second", "tenth")
+
+
 @pytest.fixture
 def anyio_backend():
     return "asyncio"

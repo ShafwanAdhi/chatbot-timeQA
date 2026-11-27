@@ -3,6 +3,8 @@
 import json
 import re
 from collections.abc import Callable
+from threading import Lock
+from time import monotonic
 from typing import TypeVar
 
 import httpx
@@ -42,10 +44,35 @@ class ProviderError(Exception):
 
 
 class Groq:
-    def __init__(self, api_key: str, client: httpx.Client, model: str = DEFAULT_MODEL):
-        self.api_key = api_key
+    def __init__(self, api_key: str | tuple[str, ...], client: httpx.Client, model: str = DEFAULT_MODEL):
+        keys = (api_key,) if isinstance(api_key, str) else api_key
+        self._keys = tuple(dict.fromkeys(key.strip() for key in keys if key.strip()))
+        self._limited_until = [0.0] * len(self._keys)
+        self._lock = Lock()
         self.client = client
         self.model = model
+
+    def _post(self, payload: dict) -> httpx.Response:
+        for slot, key in enumerate(self._keys):
+            with self._lock:
+                if monotonic() < self._limited_until[slot]:
+                    continue
+            try:
+                response = self.client.post(GROQ_URL, headers={"Authorization": f"Bearer {key}"}, json=payload)
+            except httpx.TimeoutException as exc:
+                raise ProviderError("GROQ_TIMEOUT") from exc
+            except httpx.RequestError as exc:
+                raise ProviderError("GROQ_UNAVAILABLE") from exc
+            if response.status_code != 429:
+                return response
+            if len(self._keys) > 1:
+                retry = response.headers.get("Retry-After", "").strip()
+                # ponytail: Groq delay in seconds. Use a short cooldown when the header is absent.
+                delay = max(1, int(retry)) if re.fullmatch(r"[0-9]{1,9}", retry) else 60
+                with self._lock:
+                    self._limited_until[slot] = max(self._limited_until[slot], monotonic() + delay)
+            response.close()
+        raise ProviderError("GROQ_RATE_LIMIT")
 
     def structured(
         self, schema: type[T], instruction: str, payload: dict,
@@ -61,24 +88,13 @@ class Groq:
         )}
         model_options = {"reasoning_effort": "low"} if self.model.startswith("openai/gpt-oss-") else {}
         for attempt in range(2):
-            try:
-                response = self.client.post(
-                    GROQ_URL,
-                    headers={"Authorization": f"Bearer {self.api_key}"},
-                    json={
-                        "model": self.model, "temperature": 0, "messages": messages, **model_options,
-                        "max_completion_tokens": max_completion_tokens,
-                        "response_format": {"type": "json_schema", "json_schema": {
-                            "name": schema.__name__, "strict": True, "schema": schema.model_json_schema(),
-                        }},
-                    },
-                )
-            except httpx.TimeoutException as exc:
-                raise ProviderError("GROQ_TIMEOUT") from exc
-            except httpx.RequestError as exc:
-                raise ProviderError("GROQ_UNAVAILABLE") from exc
-            if response.status_code == 429:
-                raise ProviderError("GROQ_RATE_LIMIT")
+            response = self._post({
+                "model": self.model, "temperature": 0, "messages": messages, **model_options,
+                "max_completion_tokens": max_completion_tokens,
+                "response_format": {"type": "json_schema", "json_schema": {
+                    "name": schema.__name__, "strict": True, "schema": schema.model_json_schema(),
+                }},
+            })
             if response.status_code in (401, 403):
                 raise ProviderError("GROQ_AUTH")
             if response.status_code == 400:

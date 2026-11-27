@@ -29,6 +29,8 @@ The generation contains `passages.sqlite` (exact text, provenance, BM25), `faiss
 
 Set `CHRONOS_INDEX_DIR` to one verified generation and provide `GROQ_API_KEY` through your environment or an ignored local `.env`. The default model is `openai/gpt-oss-20b`. An override via `GROQ_MODEL` needs Groq strict structured outputs.
 
+For the online API, configure backup keys as `GROQ_API_KEY2`, `GROQ_API_KEY3`, and so on. Names such as `GROQ_API_KEY_2` also work. On a Groq HTTP 429, CHRONOS tries the next available key in numeric order and skips limited keys until the provider's `Retry-After` delay, or 60 seconds when no usable delay is provided. If all keys are limited, the API returns HTTP 429.
+
 ```powershell
 $env:CHRONOS_INDEX_DIR = 'artifacts/<generation>'
 uv run --locked uvicorn chronos.api:app_from_env --factory --host 127.0.0.1

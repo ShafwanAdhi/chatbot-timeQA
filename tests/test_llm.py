@@ -3,13 +3,50 @@ import json
 import httpx
 import pytest
 
-from chronos.llm import Groq, ProviderError, parse_query
+from chronos.llm import DirectAnswer, Groq, ProviderError, parse_query
 
 
 def completion(payload):
     return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {
         "content": json.dumps(payload),
     }}]})
+
+
+def test_groq_uses_next_key_on_429_and_skips_limited_key_until_retry_after(monkeypatch):
+    calls = []
+    now = 100.0
+    monkeypatch.setattr("chronos.llm.monotonic", lambda: now)
+
+    def mock(request):
+        calls.append(request.headers["authorization"])
+        if len(calls) == 1:
+            return httpx.Response(429, headers={"Retry-After": "20"})
+        return completion({"answer": "Alice"})
+
+    with httpx.Client(transport=httpx.MockTransport(mock)) as client:
+        groq = Groq(("first", "second"), client)
+        assert groq.structured(DirectAnswer, "", {}).answer == "Alice"
+        assert groq.structured(DirectAnswer, "", {}).answer == "Alice"
+        now += 20
+        assert groq.structured(DirectAnswer, "", {}).answer == "Alice"
+    assert calls == ["Bearer first", "Bearer second", "Bearer second", "Bearer first"]
+
+
+@pytest.mark.parametrize(("status", "code", "expected_calls"), [
+    (429, "GROQ_RATE_LIMIT", 2),
+    (401, "GROQ_AUTH", 1),
+])
+def test_groq_limits_failover_to_429(status, code, expected_calls):
+    calls = []
+
+    def mock(request):
+        calls.append(request.headers["authorization"])
+        return httpx.Response(status)
+
+    with httpx.Client(transport=httpx.MockTransport(mock)) as client:
+        with pytest.raises(ProviderError, match=code):
+            Groq(("first", "second"), client).structured(DirectAnswer, "", {})
+    assert len(calls) == expected_calls
 
 
 def test_parser_retries_dates_absent_from_question_and_uses_strict_schema():

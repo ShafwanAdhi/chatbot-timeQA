@@ -1,6 +1,7 @@
 """FastAPI entry point for the TimeQA online pipeline."""
 
 import os
+import re
 import sqlite3
 from contextlib import asynccontextmanager
 from dataclasses import asdict
@@ -35,9 +36,10 @@ def _error(code: str, status: int) -> JSONResponse:
 
 def create_app(
     directory: Path | None = None, *, api_key: str | None = None,
+    api_keys: tuple[str, ...] = (),
     model: str = DEFAULT_MODEL, dev: bool = False, transport: httpx.BaseTransport | None = None,
 ) -> FastAPI:
-    key = api_key.strip() if api_key else ""
+    keys = tuple(key.strip() for key in (api_key or "", *api_keys) if key.strip())
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -56,8 +58,8 @@ def create_app(
                 except (OSError, RuntimeError, ValueError):
                     pass
         with httpx.Client(timeout=httpx.Timeout(30, connect=5), transport=transport) as client:
-            if key:
-                app.state.groq = Groq(key, client, model)
+            if keys:
+                app.state.groq = Groq(keys, client, model)
             yield
 
     app = FastAPI(title="CHRONOS", lifespan=lifespan)
@@ -82,9 +84,9 @@ def create_app(
         components = {
             "index": "ready" if app.state.index_ready else "unavailable",
             "encoder": "ready" if app.state.retriever is not None else "unavailable",
-            "groq": "configured" if key else "unconfigured",
+            "groq": "configured" if keys else "unconfigured",
         }
-        ready = app.state.retriever is not None and bool(key)
+        ready = app.state.retriever is not None and bool(keys)
         return JSONResponse({"status": "ready" if ready else "not_ready", "components": components},
                             status_code=200 if ready else 503)
 
@@ -138,9 +140,15 @@ def create_app(
 
 def app_from_env() -> FastAPI:
     path = os.getenv("CHRONOS_INDEX_DIR")
+    backups = sorted(
+        (int(match[1]), name, value)
+        for name, value in os.environ.items()
+        if (match := re.fullmatch(r"GROQ_API_KEY_?([0-9]{1,9})", name))
+    )
     return create_app(
         Path(path) if path else None,
         api_key=os.getenv("GROQ_API_KEY"),
+        api_keys=tuple(value for _, _, value in backups),
         model=os.getenv("GROQ_MODEL", DEFAULT_MODEL),
         dev=os.getenv("CHRONOS_DEV") == "1",
     )
