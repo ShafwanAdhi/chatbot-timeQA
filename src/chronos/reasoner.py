@@ -49,14 +49,29 @@ def classify(query: TemporalQuery, fact: TemporalFact) -> Status:
     return "UNKNOWN"
 
 
+def has_partial_time_match(query: TemporalQuery, fact: TemporalFact) -> bool:
+    return (query.start is not None and query.coverage == "ANY" and fact.start is not None
+            and (fact.kind == "POINT" or fact.end is not None) and classify(query, fact) == "UNKNOWN")
+
+
 @dataclass(frozen=True)
 class Reasoned:
     answers: list[str]
     evidence: list[GroundedFact]
     conflicts: list[str]
+    tentative: bool = False
 
 
-def reason(query: TemporalQuery, facts: list[GroundedFact]) -> Reasoned:
+def reason(query: TemporalQuery, facts: list[GroundedFact], *, allow_partial_time: bool = False) -> Reasoned:
+    strict = _reason(query, facts, partial=False)
+    if strict.answers or not allow_partial_time:
+        return strict
+    partial = _reason(query, facts, partial=True)
+    conflicts = list(dict.fromkeys(strict.conflicts + partial.conflicts))
+    return Reasoned(partial.answers, partial.evidence, conflicts, tentative=bool(partial.answers))
+
+
+def _reason(query: TemporalQuery, facts: list[GroundedFact], *, partial: bool) -> Reasoned:
     window = _window(query)
     if window is None:
         return Reasoned([], [], [])
@@ -69,7 +84,8 @@ def reason(query: TemporalQuery, facts: list[GroundedFact]) -> Reasoned:
         ):
             continue
         key = normalize(fact.object)
-        if fact.polarity == "AFFIRMED" and classify(query, fact) == "MATCH":
+        matches = has_partial_time_match(query, fact) if partial else classify(query, fact) == "MATCH"
+        if fact.polarity == "AFFIRMED" and matches:
             positive.setdefault(key, []).append(grounded)
         if fact.polarity == "NEGATED" and fact.kind != "UNKNOWN":
             negative.setdefault(key, []).append(grounded)

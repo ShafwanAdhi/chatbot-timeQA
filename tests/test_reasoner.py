@@ -59,3 +59,30 @@ def test_disjoint_claims_in_the_same_query_year_do_not_conflict():
 def test_answer_order_follows_evidence_rank_instead_of_spelling():
     facts = [grounded(fact(object="Treasurer")), grounded(fact(object="Advisor", source="p2"))]
     assert reason(query(), facts).answers == ["Treasurer", "Advisor"]
+
+
+@pytest.mark.parametrize(("constraint", "evidence", "expected"), [
+    (query(start="1967-12-31"), fact(), True),
+    (query(start="1967-12-31"), fact("1967", None, kind="POINT"), True),
+    (query(start="1967-12-31"), fact("1961", None), False),
+    (query(start="1970"), fact(), False),
+    (query(start="1967-12-31", coverage="FULL"), fact(), False),
+    (query(start="1967-12-31"), fact(None, None, kind="UNKNOWN"), False),
+])
+def test_partial_time_only_relaxes_bounded_date_precision(constraint, evidence, expected):
+    facts = [grounded(evidence)]
+    assert not reason(constraint, facts).answers
+    result = reason(constraint, facts, allow_partial_time=True)
+    assert result.answers == ([evidence.object] if expected else [])
+    assert result.tentative == expected
+
+
+def test_precise_answer_takes_precedence_and_negation_blocks_tentative_answer():
+    constraint = query(start="1967-12-31")
+    possible = grounded(fact())
+    precise = grounded(fact("1967-12-31", None, kind="POINT", object="Director", source="p2"))
+    denied = grounded(fact("1967-12-31", None, kind="POINT", polarity="NEGATED", source="p3"))
+    certain = reason(constraint, [possible, precise], allow_partial_time=True)
+    assert certain.answers == ["Director"] and not certain.tentative
+    disputed = reason(constraint, [possible, denied], allow_partial_time=True)
+    assert not disputed.answers and disputed.conflicts == ["Chief of Staff"]
