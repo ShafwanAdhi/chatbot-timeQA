@@ -187,6 +187,8 @@ def run(args):
         prompt += HISTORY_PROMPT + ANCHOR_REVIEW_INSTRUCTION
     if args.method == "challenge":
         prompt = DIRECT_PROMPT + QUERY_PROMPT + EXTRACTION_PROMPT + REVIEW_PROMPT + CHALLENGE_PROMPT
+    if args.method == "challenge" or (e3 and args.fact_strategy == "legacy"):
+        prompt += ANCHOR_REVIEW_INSTRUCTION
     metadata = {
         "kind": "manifest", "revision": check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "dataset_revision": REVISION, "sources": hashes, "split": args.split, "seed": args.seed,
@@ -371,9 +373,12 @@ def run(args):
             if reference_manifest.get(field) != metadata[field]:
                 raise ValueError(f"paired reports disagree on {field}")
         compare_neighbors = reference_manifest.get("expand_neighbors", False) != args.expand_neighbors
-        if compare_neighbors and any(reference_manifest.get(field) != metadata[field]
-                                     for field in ("method", "prompt_hash", "revision")):
-            raise ValueError("neighbor ablation requires the same method, prompts, and revision")
+        if compare_neighbors:
+            ref_extractor = reference_manifest.get("extractor_model", model)
+            if ref_extractor != (args.extractor_model or model) or any(
+                reference_manifest.get(field) != metadata[field] for field in ("method", "prompt_hash", "revision")
+            ):
+                raise ValueError("neighbor ablation requires the same method, prompts, extractor, and revision")
         print(json.dumps({"kind": "paired", **paired_scores(
             reference, candidate, include_ci=True, compare_neighbors=compare_neighbors,
         )}, indent=2), flush=True)

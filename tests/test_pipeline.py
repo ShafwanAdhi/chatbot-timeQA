@@ -6,6 +6,33 @@ from chronos.passages import Passage
 from chronos.pipeline import ask
 
 
+@pytest.mark.parametrize("hint", [None, "Chief of Staff"])
+def test_legacy_reuses_direct_result_and_splits_extraction_model(hint):
+    from chronos.extraction import FactBatch
+    from chronos.llm import DirectAnswer
+    from chronos.temporal import TemporalQuery
+
+    passage = Passage("p", "d", "c", 0, "Alice served as Chief of Staff in 2016.", "", "", None)
+    retriever = SimpleNamespace(retrieve=lambda *args, **kwargs: [SimpleNamespace(passage=passage)])
+    calls = []
+
+    def extract(schema, prompt, payload, **kwargs):
+        assert schema is FactBatch
+        calls.append(payload.get("answer_hint"))
+        return FactBatch(facts=[])
+
+    def model(schema, prompt, payload, **kwargs):
+        assert schema is TemporalQuery
+        return TemporalQuery(subject="Alice", relation="position_held", operator="AT",
+                             start="2016", end=None, anchors=[], coverage="ANY")
+
+    answer = ask(retriever, SimpleNamespace(structured=model), "What position did Alice hold in 2016?",
+                 extractor=SimpleNamespace(structured=extract), baseline=DirectAnswer(answer=hint),
+                 allow_unverified_answer=True)
+    assert calls == ([None, hint] if hint else [None])
+    assert answer.answers == ([hint] if hint else [])
+
+
 @pytest.mark.parametrize(("base_kind", "expansion"), [
     ("MATCH", None), ("UNKNOWN", "neighbors"), ("EMPTY", "relation"),
 ])
