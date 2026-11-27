@@ -106,6 +106,10 @@ h1, h2, h3, h4, p, blockquote { margin: 0; }
   background: #eef4fa;
 }
 .example:hover { background: #e1edf6; }
+.examples-label { grid-column: 1 / -1; color: var(--muted); font-size: .78rem; font-weight: 700; text-align: left; }
+#random-question { background: #dcebf8; border-color: #abc6df; font-weight: 700; }
+#random-question:hover { background: #cddff1; }
+#random-question .icon { vertical-align: -.14em; margin-right: .2em; }
 .example, .composer button { transition: background-color .18s, transform .18s; }
 .example:active, .composer button:active { transform: scale(.97); }
 .loading { margin: auto; text-align: center; color: var(--muted); animation: reveal .28s ease-out both; }
