@@ -21,6 +21,7 @@ const errors = {
   GROQ_TIMEOUT: 'Model terlalu lama merespons. Coba kirim ulang.',
   GROQ_NOT_CONFIGURED: 'Kunci Groq belum dikonfigurasi di server.',
   GROQ_AUTH: 'Server gagal mengautentikasi ke Groq.',
+  GROQ_UNAVAILABLE: 'Groq sedang tidak tersedia. Coba lagi nanti.',
   GROQ_INVALID_OUTPUT: 'Respons model tidak valid. Coba kirim ulang.',
   INDEX_NOT_READY: 'Indeks TimeQA belum siap.',
   ENCODER_NOT_READY: 'Encoder TimeQA belum siap.',
@@ -54,6 +55,7 @@ function showResult(question, data) {
   evidence.replaceChildren()
   for (const item of result.evidence) {
     const entry = element('li')
+    entry.append(element('strong', item.answer))
     entry.append(element('blockquote', item.quote))
     const link = sourceLink(item.source_url)
     if (link) entry.append(link)
@@ -98,13 +100,17 @@ form.addEventListener('submit', async event => {
       body: JSON.stringify({question}),
     })
     const data = await response.json()
-    if (!response.ok) throw new Error(errors[data.error?.code] || 'Permintaan gagal. Coba lagi.')
+    if (!response.ok) {
+      feedback.dataset.error = 'true'
+      feedback.textContent = errors[data.error?.code] || 'Permintaan gagal. Coba lagi.'
+      detailState.textContent = 'Detail proses tidak tersedia untuk permintaan ini.'
+      return
+    }
     feedback.textContent = showResult(question, data)
     feedback.classList.add('visually-hidden')
-  } catch (error) {
+  } catch {
     feedback.dataset.error = 'true'
-    feedback.textContent = error instanceof Error && Object.values(errors).includes(error.message)
-      ? error.message : 'Layanan gagal merespons. Coba lagi.'
+    feedback.textContent = 'Layanan gagal merespons. Coba lagi.'
     detailState.textContent = 'Detail proses tidak tersedia untuk permintaan ini.'
   } finally {
     submit.disabled = false

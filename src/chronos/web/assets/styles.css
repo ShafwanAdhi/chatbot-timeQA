@@ -88,7 +88,7 @@ h1, h2, h3, h4, p, blockquote { margin: 0; }
 }
 .example:hover { background: #e1edf6; }
 .feedback:empty { display: none; }
-.feedback { align-self: center; color: var(--accent); }
+.feedback { align-self: stretch; padding: 0 1.25rem 1rem; color: var(--accent); }
 .feedback[data-error="true"] { color: #883716; }
 .composer { padding: .8rem clamp(.75rem, 2vw, 1.25rem) 1rem; background: #edf4f9; border-top: 1px solid var(--line); }
 .composer label { display: block; color: var(--muted); font-size: .83rem; margin-bottom: .35rem; }
