@@ -111,6 +111,7 @@ def run(args):
     import httpx
 
     from chronos.anchored import ANCHORED_PROMPT, HISTORY_PROMPT
+    from chronos.challenge import CHALLENGE_PROMPT, challenge_answer
     from chronos.embeddings import E5Encoder, MODEL, MODEL_REVISION
     from chronos.extraction import (
         ANCHOR_REVIEW_INSTRUCTION, EXTRACTION_PROMPT, RECOVERY_INSTRUCTION, RELATIVE_REVIEW_INSTRUCTION, REVIEW_PROMPT,
@@ -162,6 +163,8 @@ def run(args):
         prompt += SOURCE_LABEL_PROMPT
     if args.method == "e3" and args.relation_history:
         prompt += HISTORY_PROMPT + ANCHOR_REVIEW_INSTRUCTION
+    if args.method == "challenge":
+        prompt = DIRECT_PROMPT + QUERY_PROMPT + EXTRACTION_PROMPT + REVIEW_PROMPT + CHALLENGE_PROMPT
     metadata = {
         "kind": "manifest", "revision": check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "dataset_revision": REVISION, "sources": hashes, "split": args.split, "seed": args.seed,
@@ -181,6 +184,8 @@ def run(args):
         metadata["allow_unverified_answer"] = True
     if args.relation_history:
         metadata["relation_history"] = True
+    if args.method == "challenge":
+        metadata["extractor_model"] = args.extractor_model or model
     args.output.parent.mkdir(parents=True, exist_ok=True)
     metrics = {"all": Counter(), "easy": Counter(), "hard": Counter()}
     completed = set()
@@ -238,6 +243,7 @@ def run(args):
         if not args.resume:
             write(metadata)
         groq = Groq(api_key, client, model)
+        extractor = Groq(api_key, client, args.extractor_model or model) if args.method == "challenge" else groq
         retriever = HybridRetriever(E5Encoder())
         for source in sources:
             for row in select_rows(args.raw_dir, source, args.limit_per_level, args.seed,
@@ -261,6 +267,9 @@ def run(args):
                     if args.method == "e1":
                         direct = direct_answer(groq, row.question, passages)
                         answers = [direct] if direct and direct.strip() else []
+                    elif args.method == "challenge":
+                        challenged = challenge_answer(groq, extractor, row.question, passages, trace)
+                        answers = [challenged] if challenged else []
                     else:
                         fixed = SimpleNamespace(retrieve=lambda *_args, **_kwargs: hits,
                                                 expand_history=retriever.expand_history)
@@ -331,7 +340,8 @@ def run(args):
 
 def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--split", choices=("train", "dev", "test"), default="dev")
-    parser.add_argument("--method", choices=("e1", "e3"), default="e3")
+    parser.add_argument("--method", choices=("e1", "e3", "challenge"), default="e3")
+    parser.add_argument("--extractor-model", help="Fact extractor model for the challenge method")
     parser.add_argument("--fact-strategy", choices=("legacy", "anchored", "scoped-time"), default="legacy")
     parser.add_argument("--allow-partial-time", action="store_true", help="Score qualified temporal answers")
     parser.add_argument("--allow-unverified-answer", action="store_true", help="Score cited RAG proposals on abstention")
