@@ -84,9 +84,11 @@
         evidence.append(entry)
       }
       result.hidden = false
-      status.textContent = (data.status === 'TENTATIVE'
-        ? 'Jawaban sementara. Tanggal pada sumber kurang presisi untuk memastikan kecocokan.'
-        : 'Jawaban ditemukan.') + warning
+      const labels = {
+        TENTATIVE: 'Jawaban sementara. Tanggal pada sumber kurang presisi untuk memastikan kecocokan.',
+        UNVERIFIED: 'Belum terverifikasi. Kutipan hanya menunjukkan bahwa sumber menyebut jawaban ini.',
+      }
+      status.textContent = (labels[data.status] ?? 'Jawaban ditemukan.') + warning
     } catch {
       status.textContent = 'Layanan gagal merespons. Coba lagi.'
     } finally {

@@ -173,6 +173,8 @@ def run(args):
     }
     if args.allow_partial_time:
         metadata["allow_partial_time"] = True
+    if args.allow_unverified_answer:
+        metadata["allow_unverified_answer"] = True
     args.output.parent.mkdir(parents=True, exist_ok=True)
     metrics = {"all": Counter(), "easy": Counter(), "hard": Counter()}
     completed = set()
@@ -258,6 +260,7 @@ def run(args):
                         answers = ask(
                             fixed, groq, row.question, args.top_k, source=context,
                             trace=trace, fact_strategy=args.fact_strategy, allow_partial_time=args.allow_partial_time,
+                            allow_unverified_answer=args.allow_unverified_answer,
                         ).answers
                 except ProviderError as exc:
                     if exc.code != "GROQ_INVALID_OUTPUT":
@@ -323,6 +326,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--method", choices=("e1", "e3"), default="e3")
     parser.add_argument("--fact-strategy", choices=("legacy", "anchored", "scoped-time"), default="legacy")
     parser.add_argument("--allow-partial-time", action="store_true", help="Score qualified temporal answers")
+    parser.add_argument("--allow-unverified-answer", action="store_true", help="Score cited RAG proposals on abstention")
     parser.add_argument("--limit-per-level", type=int)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--top-k", type=int, default=5)

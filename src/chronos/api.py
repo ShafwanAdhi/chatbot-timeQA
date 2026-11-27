@@ -24,6 +24,7 @@ class AskRequest(Structured):
     question: str = Field(min_length=1, max_length=2000, pattern=r"\S")
     top_k: int = Field(default=5, ge=1, le=30)
     allow_partial_time: bool = True
+    allow_unverified_answer: bool | None = None
 
 
 def _error(code: str, status: int) -> JSONResponse:
@@ -97,8 +98,10 @@ def create_app(
             return error
         if app.state.groq is None:
             return _error("GROQ_NOT_CONFIGURED", 503)
+        unverified = request.allow_unverified_answer
         return ask(app.state.retriever, app.state.groq, request.question.strip(), request.top_k,
-                   allow_partial_time=request.allow_partial_time)
+                   allow_partial_time=request.allow_partial_time,
+                   allow_unverified_answer=request.allow_partial_time if unverified is None else unverified)
 
     if dev:
         @app.post("/api/v1/retrieve")

@@ -33,6 +33,40 @@ def test_answer_proposal_needs_source_and_temporal_match(date):
     assert [item.quote for item in answer.evidence] == ([quote] if date == "2011" else [])
 
 
+@pytest.mark.parametrize(("text", "status"), [
+    ("Alice joined AIK in 2011.", "UNVERIFIED"),
+    ("Alice joined Ajax in 2011.", "INSUFFICIENT_EVIDENCE"),
+    ("Alice never played for AIK in 2011.", "INSUFFICIENT_EVIDENCE"),
+    ("Alice met AIK in 2011. Alice never played for AIK in 2011.", "INSUFFICIENT_EVIDENCE"),
+])
+def test_unverified_answer_reuses_proposal_and_requires_a_nonnegative_reference(text, status):
+    passage = Passage("p", "d", "c", 0, text, "", "", None)
+    denial = dict(source_id="1.2", subject="Alice", object="AIK", relation="played_for",
+                  kind="POINT", start="2011", end=None, polarity="NEGATED",
+                  quote="Alice never played for AIK in 2011.")
+    responses = iter([
+        ("TemporalQuery", dict(subject="Alice", relation="played_for", operator="AT",
+                               start="2011", end=None, anchors=[], coverage="ANY")),
+        ("FactBatch", {"facts": [denial] if "Alice met" in text else []}),
+        ("DirectAnswer", {"answer": "AIK"}),
+        ("FactBatch", {"facts": []}),
+    ])
+
+    def structured(schema, prompt, payload, **kwargs):
+        name, response = next(responses)
+        assert schema.__name__ == name
+        return schema.model_validate(response)
+
+    trace = {}
+    answer = ask(SimpleNamespace(retrieve=lambda *a, **kw: [SimpleNamespace(passage=passage)]),
+                 SimpleNamespace(structured=structured), "Who did Alice play for in 2011?",
+                 allow_unverified_answer=True, trace=trace)
+    assert answer.status == status
+    assert [item.quote for item in answer.evidence] == ([text] if status == "UNVERIFIED" else [])
+    assert trace["answers_before_unverified"] == []
+    assert next(responses, None) is None
+
+
 @pytest.mark.parametrize(("allow", "approved", "status"), [
     (False, False, "INSUFFICIENT_EVIDENCE"),
     (True, False, "INSUFFICIENT_EVIDENCE"),

@@ -1,15 +1,17 @@
 """Compose retrieval, extraction, and deterministic answers."""
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel
 
 from chronos.anchored import extract_anchored
-from chronos.extraction import TemporalFact, extract_facts, relation_key, review_facts
+from chronos.extraction import CLAUSE_BREAK, NEGATION, TemporalFact, extract_facts, relation_key, review_facts
 from chronos.llm import Groq, direct_answer, parse_query
+from chronos.passages import Passage
 from chronos.reasoner import classify, has_partial_time_match, reason
 from chronos.retrieval import HybridRetriever
-from chronos.temporal import normalize
+from chronos.temporal import contains_phrase, normalize
 from chronos.timeqa import SourceContext
 
 
@@ -21,7 +23,7 @@ class Evidence(BaseModel):
 
 
 class Answer(BaseModel):
-    status: Literal["SUPPORTED", "TENTATIVE", "INSUFFICIENT_EVIDENCE"]
+    status: Literal["SUPPORTED", "TENTATIVE", "UNVERIFIED", "INSUFFICIENT_EVIDENCE"]
     answer: str | None
     answers: list[str]
     retrieval_mode: Literal["corpus_rag", "closed_context"]
@@ -29,11 +31,24 @@ class Answer(BaseModel):
     conflicts: list[str]
 
 
+def proposal_reference(hint: str, subject: str, passages: list[Passage]) -> Evidence | None:
+    # ponytail: cite a source mention, with temporal support reserved for verified facts.
+    references = (
+        Evidence(answer=hint, passage_id=passage.passage_id, source_url=passage.source_url, quote=quote.strip())
+        for passage in passages
+        for quote in CLAUSE_BREAK.split(passage.text)
+        if contains_phrase(quote, hint)
+        and not NEGATION.search(re.sub(r"\bnot only\b", "", normalize(quote)))
+    )
+    return max(references, key=lambda item: contains_phrase(item.quote, subject), default=None)
+
+
 def ask(
     retriever: HybridRetriever, groq: Groq, question: str, top_k: int = 5,
     *, source: SourceContext | None = None, trace: dict | None = None,
     fact_strategy: Literal["legacy", "anchored", "scoped-time"] = "legacy",
     allow_partial_time: bool = False,
+    allow_unverified_answer: bool = False,
 ) -> Answer:
     mode = "closed_context" if source is not None else "corpus_rag"
     query = parse_query(groq, question)
@@ -96,7 +111,7 @@ def ask(
         result = reason(query, facts)
     if trace is not None:
         trace["answers_before_recovery"] = result.answers
-    recovery = []
+    recovery, hint = [], ""
     if fact_strategy != "anchored" and passages and not result.answers:
         hint = (direct_answer(groq, question, passages) or "").strip()
         if trace is not None:
@@ -149,8 +164,30 @@ def ask(
         if trace is not None:
             trace["partial_time_review"] = partial_trace
     status = ("TENTATIVE" if result.tentative else "SUPPORTED") if result.answers else "INSUFFICIENT_EVIDENCE"
+    proposal = None
+    if allow_unverified_answer:
+        if trace is not None:
+            trace["answers_before_unverified"] = result.answers
+        if passages and not result.answers:
+            if fact_strategy == "anchored":
+                hint = (direct_answer(groq, question, passages) or "").strip()
+                if trace is not None:
+                    trace["answer_hint"] = hint or None
+            key = normalize(hint)
+            denied = any(
+                item.fact.polarity == "NEGATED"
+                and normalize(item.fact.object) == key
+                and normalize(item.fact.subject) == normalize(query.subject)
+                and relation_key(item.fact.relation) == relation_key(query.relation)
+                and classify(overlap_query, item.fact) != "MISMATCH"
+                for item in facts
+            )
+            if key and not denied and key not in map(normalize, result.conflicts):
+                proposal = proposal_reference(hint, query.subject, passages)
+            if proposal is not None:
+                status = "UNVERIFIED"
     if trace is not None:
-        if allow_partial_time:
+        if allow_partial_time or allow_unverified_answer:
             trace["answer_status"] = status
         trace["facts"] = [
             item.fact.model_dump() | {
@@ -161,6 +198,9 @@ def ask(
             for item in facts
         ]
         trace["conflicts"] = result.conflicts
+    if proposal is not None:
+        return Answer(status=status, answer=proposal.answer, answers=[proposal.answer],
+                      retrieval_mode=mode, evidence=[proposal], conflicts=result.conflicts)
     labels = {normalize(answer): answer for answer in result.answers}
     evidence = {
         (labels[normalize(item.fact.object)], item.passage.passage_id, item.passage.source_url, item.fact.quote)
