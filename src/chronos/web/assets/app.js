@@ -68,10 +68,12 @@ function showResult(question, data) {
   return status
 }
 
-byId('example').addEventListener('click', () => {
-  field.value = 'What position did Louis Sauerhering hold from 1877 to 1889?'
-  field.focus()
-})
+for (const example of document.querySelectorAll('.example')) {
+  example.addEventListener('click', () => {
+    field.value = example.textContent.trim()
+    field.focus()
+  })
+}
 
 form.addEventListener('submit', async event => {
   event.preventDefault()
