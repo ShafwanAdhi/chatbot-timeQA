@@ -1,6 +1,20 @@
 from chronos.benchmark import paired_scores, quota_wait_seconds, ranked_passage_hash, score
 
 
+def test_evidence_comparison_scores_all_checkpoints_on_initial_ranking():
+    from chronos.benchmark import evidence_comparison
+
+    base = dict(id=["dev", "easy", "case"], passage_hash="base", answers=["Old Team"],
+                targets=["New Team"], error=None, em=0, f1=0.5)
+    candidate = base | dict(base_passage_hash="base", passage_hash="expanded", initial_answer=None,
+                            answers=["New Team"], em=1, f1=1.0)
+    report = evidence_comparison([base], [candidate])
+    assert report["with_baseline_fallback"]["all"]["candidate_em"] == 0
+    assert report["initial_evidence"]["all"]["candidate_em"] == 0
+    assert report["adaptive_evidence"]["all"]["candidate_em"] == 1
+    assert report["adaptive_evidence"]["all"]["corrections"] == 1
+
+
 def test_legacy_label_requires_one_supported_answer_in_a_shared_quote():
     from chronos.benchmark import select_legacy_label
 

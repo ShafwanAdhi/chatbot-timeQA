@@ -108,6 +108,39 @@ def score(prediction: str | None, targets: tuple[str, ...]) -> tuple[int, float]
     return exact, best
 
 
+def evidence_comparison(reference: list[dict], candidate: list[dict]) -> dict:
+    baseline = {tuple(row["id"]): row for row in reference}
+    reports = {}
+    for phase in ("with_baseline_fallback", "initial_evidence", "adaptive_evidence"):
+        rows = []
+        for row in candidate:
+            base = baseline.get(tuple(row["id"]))
+            if base is None or row["targets"] != base["targets"]:
+                raise ValueError("evidence reports require identical case IDs and targets")
+            if phase == "adaptive_evidence":
+                rows.append(row)
+                continue
+            prediction = row.get("initial_answer")
+            error = row["error"] if "initial_answer" not in row else None
+            if phase == "with_baseline_fallback" and not prediction:
+                prediction = next(iter(base["answers"]), None)
+                error = base["error"]
+            em, f1 = score(prediction, row["targets"]) if not error else (0, 0.0)
+            rows.append(row | dict(em=em, f1=f1, error=error, answers=[prediction] if prediction else []))
+        report = paired_scores(reference, rows, include_ci=True, compare_neighbors=True)
+        for level, metrics in report.items():
+            group = [(baseline[tuple(row["id"])], row) for row in rows if level == "all" or row["id"][1] == level]
+            metrics.update(
+                corrections=sum(left["em"] < right["em"] for left, right in group),
+                regressions=sum(left["em"] > right["em"] for left, right in group),
+                answerable_abstentions=sum(not r["answers"] and bool(r["targets"]) and not r["error"] for _, r in group),
+                unanswerable_abstentions=sum(not r["answers"] and not r["targets"] and not r["error"] for _, r in group),
+                provider_errors=sum(r["error"] is not None for _, r in group),
+            )
+        reports[phase] = report
+    return reports
+
+
 def select_rows(raw_dir, source, limit, seed, *, cases=None, excluded_pages=()):
     rows = (
         row for row in iter_rows(raw_dir, source)
@@ -127,6 +160,7 @@ def run(args):
     from chronos.anchored import ANCHORED_PROMPT, HISTORY_PROMPT
     from chronos.challenge import CHALLENGE_PROMPT, challenge_answer
     from chronos.embeddings import E5Encoder, MODEL, MODEL_REVISION
+    from chronos.evidence_rag import EVIDENCE_PROMPT, evidence_answer
     from chronos.extraction import (
         ANCHOR_REVIEW_INSTRUCTION, EXTRACTION_PROMPT, RECOVERY_INSTRUCTION, RELATIVE_REVIEW_INSTRUCTION, REVIEW_PROMPT,
     )
@@ -141,11 +175,15 @@ def run(args):
     if args.request_interval < 0:
         raise ValueError("request interval must be nonnegative")
     legacy_label = args.method == "legacy-label"
+    evidence_rag = args.method == "evidence-rag"
     e3 = args.method in ("e3", "legacy-label")
     if legacy_label and (args.fact_strategy != "legacy" or args.relation_history):
         raise ValueError("legacy-label requires legacy extraction without relation history")
-    if args.extractor_model and (args.method == "e1" or (e3 and args.fact_strategy == "anchored")):
+    if args.extractor_model and (args.method == "e1" or evidence_rag or (e3 and args.fact_strategy == "anchored")):
         raise ValueError("extractor model requires FactBatch extraction")
+    if evidence_rag and (args.top_k != 5 or args.expand_neighbors or args.relation_history or
+                         args.allow_partial_time or args.allow_unverified_answer or args.fact_strategy != "legacy"):
+        raise ValueError("evidence-rag starts from Top-5 and manages its own evidence and expansion")
     partial = legacy_label or args.allow_partial_time
     unverified = legacy_label or args.allow_unverified_answer
     api_key = os.getenv("GROQ_API_KEY", "").strip()
@@ -189,6 +227,8 @@ def run(args):
         prompt = DIRECT_PROMPT + QUERY_PROMPT + EXTRACTION_PROMPT + REVIEW_PROMPT + CHALLENGE_PROMPT
     if args.method == "challenge" or (e3 and args.fact_strategy == "legacy"):
         prompt += ANCHOR_REVIEW_INSTRUCTION
+    if evidence_rag:
+        prompt = EVIDENCE_PROMPT + QUERY_PROMPT
     metadata = {
         "kind": "manifest", "revision": check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "dataset_revision": REVISION, "sources": hashes, "split": args.split, "seed": args.seed,
@@ -294,6 +334,12 @@ def run(args):
                     elif args.method == "challenge":
                         challenged = challenge_answer(groq, extractor, row.question, passages, trace)
                         answers = [challenged] if challenged else []
+                    elif evidence_rag:
+                        selected, used = evidence_answer(groq, retriever, row.question, hits, context, trace)
+                        passages = [hit.passage for hit in used]
+                        passage_ids = [passage.passage_id for passage in passages]
+                        answers = [selected] if selected else []
+                        error = trace.get("retry_evidence", {}).get("error")
                     else:
                         fixed = SimpleNamespace(retrieve=lambda *_args, **_kwargs: hits,
                                                 expand_history=retriever.expand_history)
@@ -372,6 +418,11 @@ def run(args):
         for field in ("dataset_revision", "sources", "split", "mode", "model", "embedding_revision", "top_k"):
             if reference_manifest.get(field) != metadata[field]:
                 raise ValueError(f"paired reports disagree on {field}")
+        if evidence_rag:
+            if reference_manifest.get("method") != "e1" or reference_manifest.get("expand_neighbors"):
+                raise ValueError("evidence-rag requires a Top-5 E1 reference")
+            print(json.dumps({"kind": "paired", **evidence_comparison(reference, candidate)}, indent=2), flush=True)
+            return
         compare_neighbors = reference_manifest.get("expand_neighbors", False) != args.expand_neighbors
         if compare_neighbors:
             ref_extractor = reference_manifest.get("extractor_model", model)
@@ -386,7 +437,7 @@ def run(args):
 
 def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--split", choices=("train", "dev", "test"), default="dev")
-    parser.add_argument("--method", choices=("e1", "e3", "challenge", "legacy-label"), default="e3")
+    parser.add_argument("--method", choices=("e1", "e3", "challenge", "legacy-label", "evidence-rag"), default="e3")
     parser.add_argument("--extractor-model", help="Model for FactBatch extraction")
     parser.add_argument("--fact-strategy", choices=("legacy", "anchored", "scoped-time"), default="legacy")
     parser.add_argument("--allow-partial-time", action="store_true", help="Score qualified temporal answers")
