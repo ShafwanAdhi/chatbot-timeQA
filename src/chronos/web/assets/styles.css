@@ -175,6 +175,14 @@ details[open] > summary .stage-caret { transform: rotate(180deg); }
 .details summary small { font-weight: 400; color: var(--muted); margin-left: .4rem; }
 .details details > div { padding: 0 0 .8rem .15rem; }
 .detail-label { color: var(--ink); font-weight: 700; }
+.topbar, .workspace-title, .conversation, .details, .welcome > * {
+  animation: reveal .38s cubic-bezier(.2, .75, .3, 1) var(--entrance-delay, 0s) backwards;
+}
+.workspace-title { --entrance-delay: .055s; }
+.conversation { --entrance-delay: .10s; }
+.details { --entrance-delay: .15s; }
+.welcome > * { --entrance-delay: .20s; }
+.welcome > .examples { --entrance-delay: .26s; }
 .result > *, #stages:not(:empty), .details details[open] > div { animation: reveal .32s ease-out both; }
 .result-status { animation-delay: .045s; }
 .result h3 { animation-delay: .09s; }
@@ -232,6 +240,7 @@ details[open] > summary .stage-caret { transform: rotate(180deg); }
   .topbar { padding-inline: .35rem; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .topbar, .workspace-title, .conversation, .details, .welcome > *,
   .loading, .loading-dots i, .result > *, #stages:not(:empty),
   .details details[open] > div, .feedback[data-error="true"] { animation: none; }
   .example, .composer button, .stage-caret { transition: none; }
