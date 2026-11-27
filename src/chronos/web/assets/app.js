@@ -88,6 +88,8 @@ form.addEventListener('submit', async event => {
   byId('welcome').hidden = true
   byId('result').hidden = true
   stages.replaceChildren()
+  output.scrollTop = 0
+  byId('detail-content').scrollTop = 0
   detailState.hidden = false
   detailState.textContent = 'Menunggu hasil pipeline.'
   feedback.dataset.error = 'false'

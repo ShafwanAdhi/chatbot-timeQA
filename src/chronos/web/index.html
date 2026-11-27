@@ -21,7 +21,7 @@
       </div>
       <div class="columns">
         <section class="conversation" aria-label="Pertanyaan dan jawaban">
-          <div class="output" id="output" aria-busy="false">
+          <div class="output" id="output" role="region" aria-label="Hasil jawaban" aria-busy="false" tabindex="0">
             <div id="welcome" class="welcome">
               <span class="time-mark" aria-hidden="true"></span>
               <h3>Apa yang ingin kamu ketahui?</h3>
@@ -51,8 +51,10 @@
         </section>
         <aside class="details" aria-labelledby="details-title">
           <h3 id="details-title">Detail proses</h3>
-          <p id="detail-state">Output tiap tahap muncul setelah pertanyaan dijawab.</p>
-          <div id="stages"></div>
+          <div class="detail-content" id="detail-content" role="region" aria-labelledby="details-title" tabindex="0">
+            <p id="detail-state">Output tiap tahap muncul setelah pertanyaan dijawab.</p>
+            <div id="stages"></div>
+          </div>
         </aside>
       </div>
     </div>
