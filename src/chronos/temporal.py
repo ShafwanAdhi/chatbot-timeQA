@@ -88,6 +88,14 @@ class TemporalQuery(Structured):
     anchors: list[str]
     coverage: Literal["ANY", "FULL"]
 
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_at_boundary(cls, data):
+        if (isinstance(data, dict) and data.get("operator") == "AT"
+                and isinstance(data.get("start"), str) and data.get("end") == data["start"]):
+            return {**data, "end": None}
+        return data
+
     @model_validator(mode="after")
     def check_query(self):
         if not self.relation.strip() or (not self.subject.strip() and self.operator != "UNSPECIFIED"):

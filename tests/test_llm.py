@@ -80,6 +80,27 @@ def test_named_after_relation_stays_distinct_from_temporal_operator():
     assert (query.relation, query.operator) == ("named_after", "BETWEEN")
 
 
+@pytest.mark.parametrize(("start", "end", "accepted"), [
+    ("1951", "1951", True),
+    ("1951", "1952", False),
+    ("1952", "1952", False),
+])
+def test_parser_accepts_only_grounded_duplicate_at_boundary(start, end, accepted):
+    output = {
+        "subject": "Efim Geller", "relation": "title_conferred", "operator": "AT",
+        "start": start, "end": end, "anchors": [], "coverage": "ANY",
+    }
+    question = "Which title was conferred to Efim Geller in 1951?"
+    with httpx.Client(transport=httpx.MockTransport(lambda _: completion(output))) as client:
+        groq = Groq("key", client)
+        if accepted:
+            query = parse_query(groq, question)
+            assert (query.operator, query.start, query.end) == ("AT", "1951", None)
+        else:
+            with pytest.raises(ProviderError, match="GROQ_INVALID_OUTPUT"):
+                parse_query(groq, question)
+
+
 def test_provider_timeout_has_its_own_error():
     def mock(request):
         raise httpx.ReadTimeout("timeout", request=request)
