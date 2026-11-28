@@ -70,13 +70,19 @@ h1, h2, h3, h4, p, blockquote { margin: 0; }
 
 .topbar, .composer-row { display: flex; align-items: center; gap: var(--space-12); }
 .topbar { justify-content: space-between; padding: .25rem var(--space-12) var(--space-16); }
-.topbar h1 {
+.wordmark {
   font-family: "InterVariable", "Segoe UI", system-ui, sans-serif;
   font-size: clamp(1.225rem, 1.65vw, 1.5rem);
   font-weight: 680;
   line-height: 1;
   letter-spacing: .04em;
   white-space: nowrap;
+}
+.wordmark-clock {
+  width: .82em;
+  height: .82em;
+  margin-inline-end: .04em;
+  vertical-align: -.05em;
 }
 .icon { width: 1em; height: 1em; flex: none; fill: currentColor; }
 .health {
