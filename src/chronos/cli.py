@@ -32,7 +32,9 @@ def _index(args: argparse.Namespace) -> None:
     sources = tuple(source for source in SOURCES if source.split in args.splits)
     directory = build_index(
         args.raw_dir, args.artifact_dir, sources,
-        limit_per_file=args.limit_per_file, batch_size=args.batch_size, device=args.device,
+        limit_per_file=args.limit_per_file,
+        cases={tuple(case) for case in args.case} if args.case else None,
+        batch_size=args.batch_size, device=args.device,
         progress=lambda message: print(message, flush=True),
     )
     print(directory)
@@ -56,7 +58,12 @@ def main() -> None:
     build.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
     build.add_argument("--artifact-dir", type=Path, default=Path("artifacts"))
     build.add_argument("--splits", nargs="+", choices=SPLITS, default=SPLITS)
-    build.add_argument("--limit-per-file", type=int)
+    selection = build.add_mutually_exclusive_group()
+    selection.add_argument("--limit-per-file", type=int)
+    selection.add_argument(
+        "--case", metavar=("SPLIT", "LEVEL", "IDX"), nargs=3, action="append",
+        help="Index the context of an official TimeQA case. Repeat for multiple cases.",
+    )
     build.add_argument("--batch-size", type=int, default=8)
     build.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     build.set_defaults(run=_index)

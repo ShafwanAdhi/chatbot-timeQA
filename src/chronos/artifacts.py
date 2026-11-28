@@ -173,12 +173,15 @@ def build_index(
     sources: tuple[Source, ...],
     *,
     limit_per_file: int | None = None,
+    cases: set[tuple[str, str, str]] | None = None,
     batch_size: int = 8,
     device: str = "cpu",
     progress=None,
 ) -> Path:
     if not sources or batch_size < 1 or (limit_per_file is not None and limit_per_file < 1):
         raise ValueError("build requires sources and positive limits")
+    if cases is not None and (not cases or limit_per_file is not None):
+        raise ValueError("a case selection must be nonempty and cannot be combined with a file limit")
     if device not in COMPUTE_DTYPES:
         raise ValueError("device must be cpu or cuda")
     files = [
@@ -201,6 +204,8 @@ def build_index(
             "torch", "transformers", "tokenizers", "sentence-transformers", "faiss-cpu", "numpy"
         )} | {"sqlite": sqlite3.sqlite_version},
     }
+    if cases is not None:
+        config["cases"] = sorted(cases)
     generation = _generation(config)
     final = artifact_dir / generation
     if final.exists():
@@ -208,11 +213,16 @@ def build_index(
         return final
 
     start = monotonic()
-    corpus = documents(
-        project_context(row)
-        for source in sources
+    rows = (
+        row for source in sources
         for row in islice(iter_rows(raw_dir, source), limit_per_file)
     )
+    if cases is not None:
+        selected = {row.key: row for row in rows if row.key in cases}
+        if missing := cases.difference(selected):
+            raise ValueError(f"TimeQA cases not found: {sorted(missing)}")
+        rows = iter(selected.values())
+    corpus = documents(project_context(row) for row in rows)
     if not corpus:
         raise ValueError("no source contexts to index")
     encoder = E5Encoder(batch_size, device)

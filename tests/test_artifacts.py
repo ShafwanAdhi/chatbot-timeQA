@@ -103,6 +103,22 @@ def test_build_rejects_smoke_generation_at_full_generation_path(tmp_path):
         build_index(tmp_path, alternate, sources)
 
 
+def test_build_selects_official_cases_without_indexing_other_rows(tmp_path):
+    root = tmp_path / "artifacts"
+    sources = corpus(tmp_path)
+    case = ("dev", "easy", "/wiki/Example_1#P39#0")
+    selected = build_index(tmp_path, root, sources, cases={case})
+    assert selected != build_index(tmp_path, root, sources, limit_per_file=1)
+    with open_index(selected) as index:
+        assert index.manifest["config"]["cases"] == [list(case)]
+        assert index.lexical_search("Almgren") == []
+        result, = index.lexical_search("Chief")
+        assert index.lookup(result).source_idx == case[2]
+
+    with pytest.raises(ValueError, match="TimeQA cases not found"):
+        build_index(tmp_path, root, sources, cases={("dev", "easy", "missing")})
+
+
 def test_loader_rejects_a_different_embedding_checkpoint(tmp_path):
     folder = build_index(tmp_path, tmp_path / "artifacts", corpus(tmp_path))
     path = folder / "manifest.json"
