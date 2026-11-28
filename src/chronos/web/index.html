@@ -49,7 +49,10 @@
   <main class="shell">
     <header class="topbar">
       <h1 class="wordmark" aria-label="CHRONOS">CHR<img class="wordmark-clock" src="/assets/chronos-clock-bold.png" alt="O" width="20" height="20">NOS</h1>
-      <span id="health" class="health" data-state="checking" role="status">Memeriksa layanan</span>
+      <div class="topbar-actions">
+        <button type="button" id="music-toggle" class="music-toggle" aria-controls="background-music" aria-pressed="false" hidden>Musik</button>
+        <span id="health" class="health" data-state="checking" role="status">Memeriksa layanan</span>
+      </div>
     </header>
     <div class="workspace">
       <div class="workspace-title">

@@ -1,21 +1,14 @@
 const music = document.getElementById('background-music')
-const retryPlayback = new AbortController()
-const options = {passive: true, signal: retryPlayback.signal}
+const toggle = document.getElementById('music-toggle')
 
-function playMusic() {
-  void music.play().then(
-    () => retryPlayback.abort(),
-    error => {
-      if (error.name !== 'NotAllowedError') retryPlayback.abort()
-    },
-  )
+function syncPlayback() {
+  toggle.setAttribute('aria-pressed', String(!music.paused))
 }
 
-function playAfterInteraction(event) {
-  if (event.isTrusted) playMusic()
-}
-
-// Browsers that block audible autoplay can retry during a trusted user gesture.
-document.addEventListener('click', playAfterInteraction, options)
-document.addEventListener('keydown', playAfterInteraction, options)
-playMusic()
+music.addEventListener('playing', syncPlayback)
+music.addEventListener('pause', syncPlayback)
+toggle.addEventListener('click', () => {
+  if (music.paused) void music.play().catch(syncPlayback)
+  else music.pause()
+})
+toggle.hidden = false

@@ -70,6 +70,18 @@ h1, h2, h3, h4, p, blockquote { margin: 0; }
 
 .topbar, .composer-row { display: flex; align-items: center; gap: var(--space-12); }
 .topbar { justify-content: space-between; padding: .25rem var(--space-12) var(--space-16); }
+.topbar-actions { display: flex; align-items: center; gap: var(--space-8); }
+.music-toggle {
+  min-height: 44px;
+  padding-inline: var(--space-8);
+  border: 1px solid var(--rule);
+  border-radius: .75rem;
+  background: var(--paper);
+  color: var(--accent);
+  font-size: .8rem;
+  font-weight: 600;
+}
+.music-toggle:hover, .music-toggle[aria-pressed="true"] { background: var(--accent-wash); }
 .wordmark {
   font-family: "InterVariable", "Segoe UI", system-ui, sans-serif;
   font-size: clamp(1.225rem, 1.65vw, 1.5rem);
