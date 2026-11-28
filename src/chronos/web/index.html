@@ -6,10 +6,45 @@
   <title>CHRONOS | Tanya TimeQA</title>
   <link rel="icon" type="image/png" href="/assets/chronos-favicon.png">
   <link rel="stylesheet" href="/assets/styles.css">
+  <script>
+    (() => {
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+
+      try {
+        if (sessionStorage.getItem('chronos-intro')) return
+        sessionStorage.setItem('chronos-intro', 'seen')
+      } catch {
+        // The intro still works when the browser disables session storage.
+      }
+
+      const root = document.documentElement
+      const listeners = new AbortController()
+      const options = {signal: listeners.signal, capture: true}
+      function dismiss() {
+        root.removeAttribute('data-intro')
+        listeners.abort()
+      }
+
+      root.setAttribute('data-intro', '')
+      document.addEventListener('pointerdown', dismiss, options)
+      document.addEventListener('keydown', dismiss, options)
+      document.addEventListener('wheel', dismiss, {...options, passive: true})
+      document.addEventListener('animationend', event => {
+        if (event.animationName === 'intro-overlay') dismiss()
+      }, options)
+    })()
+  </script>
   <script type="module" src="/assets/app.js"></script>
   <script type="module" src="/assets/music.js"></script>
 </head>
 <body>
+  <div class="intro" aria-hidden="true">
+    <div class="wordmark intro-mark">
+      <span class="intro-letters">CHR</span>
+      <span class="intro-clock"><i class="intro-hour"></i><i class="intro-minute"></i></span>
+      <span class="intro-letters">NOS</span>
+    </div>
+  </div>
   <audio id="background-music" src="/assets/mars-um-ref.mp3" preload="none" loop></audio>
   <main class="shell">
     <header class="topbar">
