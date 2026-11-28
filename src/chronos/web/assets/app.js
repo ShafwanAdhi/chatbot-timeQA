@@ -14,7 +14,7 @@ const statuses = {
   SUPPORTED: ['Terverifikasi', ''],
   TENTATIVE: ['Sementara', 'Tanggal pada sumber belum cukup presisi.'],
   UNVERIFIED: ['Belum terverifikasi', 'Kutipan menunjukkan penyebutan dalam sumber. Hubungan dengan waktu yang ditanya belum terverifikasi.'],
-  INSUFFICIENT_EVIDENCE: ['Bukti tidak cukup', 'Coba sertakan subjek dan waktu yang lebih spesifik.'],
+  INSUFFICIENT_EVIDENCE: ['Bukti tidak cukup', 'Korpus TimeQA yang aktif belum memberikan bukti yang cukup untuk pertanyaan ini.'],
 }
 const errors = {
   INVALID_INPUT: 'Masukkan pertanyaan antara 1 dan 2.000 karakter.',
@@ -47,7 +47,12 @@ function showResult(question, data) {
   byId('asked').textContent = question
   byId('result-status').textContent = status
   byId('result-status').dataset.status = result.status
-  byId('answer').textContent = result.answer || 'Jawaban belum ditemukan'
+  const answers = result.answers?.length ? result.answers : result.answer ? [result.answer] : []
+  const multipleAnswers = answers.length > 1
+  byId('answer').textContent = multipleAnswers ? 'Jawaban' : (answers[0] || 'Jawaban belum ditemukan')
+  const answerList = byId('answers')
+  answerList.hidden = !multipleAnswers
+  answerList.replaceChildren(...(multipleAnswers ? answers.map(answer => element('li', answer)) : []))
   byId('qualification').textContent = qualification
   byId('qualification').hidden = !qualification
   byId('conflicts').hidden = !result.conflicts.length
@@ -56,7 +61,7 @@ function showResult(question, data) {
   evidence.replaceChildren()
   for (const item of result.evidence) {
     const entry = element('li')
-    entry.append(element('strong', item.answer))
+    if (multipleAnswers && item.answer) entry.append(element('strong', item.answer))
     entry.append(element('blockquote', item.quote))
     const link = sourceLink(item.source_url)
     if (link) entry.append(link)
@@ -115,7 +120,7 @@ form.addEventListener('submit', async event => {
   output.scrollTop = 0
   byId('detail-content').scrollTop = 0
   detailState.hidden = false
-  detailState.textContent = 'Menunggu hasil pipeline.'
+  detailState.textContent = 'Menunggu hasil pemrosesan pertanyaan.'
   feedback.dataset.error = 'false'
   feedback.classList.add('visually-hidden')
   feedback.textContent = 'Menganalisis pertanyaan dan mencari bukti TimeQA...'
