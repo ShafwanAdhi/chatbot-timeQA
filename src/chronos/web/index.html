@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CHRONOS | Tanya TimeQA</title>
   <link rel="icon" type="image/png" href="/assets/chronos-favicon.png">
-  <link rel="stylesheet" href="/assets/styles.css?v=health-badge">
+  <link rel="stylesheet" href="/assets/styles.css?v=um-music-toggle">
   <script>
     (() => {
       if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
@@ -35,7 +35,7 @@
     })()
   </script>
   <script type="module" src="/assets/app.js?v=health-badge"></script>
-  <script type="module" src="/assets/music.js"></script>
+  <script type="module" src="/assets/music.js?v=um-music-toggle"></script>
 </head>
 <body>
   <div class="intro" aria-hidden="true">
@@ -50,7 +50,18 @@
     <header class="topbar">
       <h1 class="wordmark" aria-label="CHRONOS">CHR<img class="wordmark-clock" src="/assets/chronos-clock-bold.png" alt="O" width="20" height="20">NOS</h1>
       <div class="topbar-actions">
-        <button type="button" id="music-toggle" class="music-toggle" aria-controls="background-music" aria-pressed="false" hidden>Musik</button>
+        <button type="button" id="music-toggle" class="music-toggle" aria-label="Musik" title="Musik" aria-controls="background-music" aria-pressed="false" hidden>
+          <span class="music-medallion" aria-hidden="true">
+            <span class="music-face"><img src="/assets/um-music-logo.png" width="30" height="30" alt=""></span>
+          </span>
+          <span class="music-state" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 9h3l5-4v14l-5-4H3z"/>
+              <path class="music-muted" d="m16 10 5 5m0-5-5 5"/>
+              <path class="music-waves" d="M15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>
+            </svg>
+          </span>
+        </button>
         <span id="health" class="health" data-state="checking" role="status">
           <svg class="health-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <g class="health-checking">
