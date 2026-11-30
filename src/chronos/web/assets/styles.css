@@ -292,9 +292,58 @@ h1, h2, h3, h4, p, blockquote { margin: 0; }
   background: var(--canvas);
 }
 .workspace:has(.details[hidden]) {
+  position: relative;
+  isolation: isolate;
   align-content: center;
   padding-block: clamp(1.5rem, 5vh, 3rem);
-  background: radial-gradient(ellipse at 50% 49%, var(--accent-wash), var(--canvas) 73%);
+  background: radial-gradient(ellipse 45% 46% at 50% 51%, #0071e32e, #0071e31c 33%, #0071e308 74%, transparent) var(--paper);
+}
+.workspace-glow { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace:has(.details[hidden]) .workspace-glow {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    display: block;
+    overflow: clip;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+  .workspace-glow > span {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    background-color: var(--paper);
+    animation: var(--glow-phase) 28s ease-in-out infinite;
+  }
+  .workspace:has(textarea:focus) .workspace-glow > span { animation-play-state: paused; }
+  .glow-wide {
+    --glow-phase: glow-wide;
+    background-image: radial-gradient(ellipse 50% 51% at 50% 46%, #0071e329, #0071e31d 34%, #0071e30a 72%, transparent 96%);
+  }
+  .glow-low {
+    --glow-phase: glow-low;
+    background-image: radial-gradient(ellipse 49% 26% at 50% 73%, #0066cc3b, #0071e326 30%, #0071e30a 66%, transparent);
+  }
+  .glow-diagonal {
+    --glow-phase: glow-diagonal;
+    background-image:
+      radial-gradient(ellipse 34% 38% at 35% 39%, #0071e336, #0071e31c 29%, #0071e309 64%, transparent),
+      radial-gradient(ellipse 33% 35% at 66% 64%, #0066cc2b, #0071e313 43%, #0071e306 77%, transparent);
+  }
+  /* Keep each lower layer in place until its replacement is fully visible. */
+  @keyframes glow-wide {
+    0%, 10%, 43%, 100% { opacity: 0; }
+    23%, 42% { opacity: 1; }
+  }
+  @keyframes glow-low {
+    0%, 28%, 68%, 100% { opacity: 0; }
+    41%, 67% { opacity: 1; }
+  }
+  @keyframes glow-diagonal {
+    0%, 54%, 98%, 100% { opacity: 0; }
+    66%, 82% { opacity: 1; }
+  }
 }
 .columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: .9rem; }
 .columns:has(.details[hidden]) { grid-template-columns: minmax(0, 1fr); }
