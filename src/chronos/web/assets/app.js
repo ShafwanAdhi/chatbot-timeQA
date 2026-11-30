@@ -5,10 +5,13 @@ const form = byId('ask')
 const field = byId('question')
 const submit = byId('submit')
 const feedback = byId('feedback')
+const welcome = byId('welcome')
+const starterActions = byId('starter-actions')
 const output = byId('output')
 const loading = byId('loading')
+const answerResult = byId('result')
+const processDetails = byId('process-details')
 const stages = byId('stages')
-const detailState = byId('detail-state')
 
 const statuses = {
   SUPPORTED: ['Terverifikasi', ''],
@@ -69,10 +72,15 @@ function showResult(question, data) {
   }
   byId('sources').hidden = !result.evidence.length
   showDetails(stages, trace, result, status)
-  detailState.hidden = true
-  byId('result').hidden = false
+  welcome.hidden = true
+  starterActions.hidden = true
+  answerResult.hidden = false
+  output.hidden = false
+  processDetails.hidden = false
+  output.scrollTop = 0
+  byId('detail-content').scrollTop = 0
   output.tabIndex = 0
-  return status
+  return `${byId('answer').textContent}. ${status}.`
 }
 
 function fillQuestion(question) {
@@ -103,24 +111,22 @@ byId('random-question').addEventListener('click', () => {
 form.addEventListener('submit', async event => {
   event.preventDefault()
   if (submit.disabled) return
-  feedback.classList.remove('visually-hidden')
   const question = field.value.trim()
   if (!question) {
+    feedback.classList.remove('visually-hidden')
     feedback.dataset.error = 'true'
     feedback.textContent = errors.INVALID_INPUT
     field.focus()
     return
   }
   submit.disabled = true
-  byId('welcome').hidden = true
-  byId('result').hidden = true
+  welcome.hidden = false
+  starterActions.hidden = false
+  answerResult.hidden = true
+  output.hidden = true
+  processDetails.hidden = true
   output.removeAttribute('tabindex')
   loading.hidden = false
-  stages.replaceChildren()
-  output.scrollTop = 0
-  byId('detail-content').scrollTop = 0
-  detailState.hidden = false
-  detailState.textContent = 'Menunggu hasil pemrosesan pertanyaan.'
   feedback.dataset.error = 'false'
   feedback.classList.add('visually-hidden')
   feedback.textContent = 'Menganalisis pertanyaan dan mencari bukti TimeQA...'
@@ -136,7 +142,6 @@ form.addEventListener('submit', async event => {
       feedback.classList.remove('visually-hidden')
       feedback.dataset.error = 'true'
       feedback.textContent = errors[data.error?.code] || 'Permintaan gagal. Coba lagi.'
-      detailState.textContent = 'Detail proses tidak tersedia untuk permintaan ini.'
       return
     }
     feedback.textContent = showResult(question, data)
@@ -144,7 +149,6 @@ form.addEventListener('submit', async event => {
     feedback.classList.remove('visually-hidden')
     feedback.dataset.error = 'true'
     feedback.textContent = 'Layanan gagal merespons. Coba lagi.'
-    detailState.textContent = 'Detail proses tidak tersedia untuk permintaan ini.'
   } finally {
     loading.hidden = true
     submit.disabled = false

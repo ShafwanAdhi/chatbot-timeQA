@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CHRONOS | Tanya TimeQA</title>
   <link rel="icon" type="image/png" href="/assets/chronos-favicon.png">
-  <link rel="stylesheet" href="/assets/styles.css?v=um-music-toggle">
+  <link rel="stylesheet" href="/assets/styles.css?v=centered-composer-2">
   <script>
     (() => {
       if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
@@ -34,7 +34,7 @@
       }, options)
     })()
   </script>
-  <script type="module" src="/assets/app.js?v=health-badge"></script>
+  <script type="module" src="/assets/app.js?v=centered-composer-2"></script>
   <script type="module" src="/assets/music.js?v=um-music-toggle"></script>
 </head>
 <body>
@@ -81,66 +81,63 @@
       </div>
     </header>
     <div class="workspace">
-      <div class="workspace-title">
-        <h2>Cari fakta berdasarkan waktu</h2>
-        <p>Tanya soal jabatan, tempat tinggal, atau tim pada waktu tertentu.</p>
-      </div>
       <div class="columns">
         <section class="conversation" aria-label="Pertanyaan dan jawaban">
-          <div class="output" id="output" role="region" aria-label="Hasil jawaban" aria-busy="false">
-            <div id="welcome" class="welcome">
-              <h3>Apa yang ingin kamu ketahui?</h3>
-              <p>Tanyakan siapa, di mana, atau apa pada waktu tertentu.</p>
-              <div class="examples" role="group" aria-labelledby="examples-label">
-                <div id="examples-label" class="examples-label">Contoh pertanyaan</div>
-                <button type="button" class="example" data-question="What position did Louis Sauerhering hold from 1877 to 1889?">Jabatan <em>Louis Sauerhering</em></button>
-                <button type="button" class="example" data-question="Which employer did Elaine Fantham work for from 1965 to 1966?">Pekerjaan <em>Elaine Fantham</em></button>
-                <button type="button" class="example" data-question="Which title was conferred to Efim Geller in 1951?">Gelar <em>Efim Geller</em></button>
-                <button type="button" class="example" data-question="What was the residence of Lucy Wills from May 1888 to 1892?">Domisili <em>Lucy Wills</em></button>
-                <button type="button" class="example" data-question="Which team did Mattia Evangelisti play for after Feb 2013?">Tim <em>Mattia Evangelisti</em></button>
-                <button type="button" class="example" id="random-question" lang="en"><svg class="icon" aria-hidden="true"><use href="/assets/phosphor.svg#dice-five"></use></svg> Random question</button>
-              </div>
-            </div>
-            <div id="loading" class="loading" aria-hidden="true" hidden>
-              <span class="loading-dots"><i></i><i></i><i></i></span>
-              <p>Menganalisis pertanyaan dan mencari bukti TimeQA...</p>
-            </div>
+          <div id="welcome" class="welcome">
+            <h2>Cari fakta berdasarkan waktu</h2>
+            <p>Tanya soal jabatan, tempat tinggal, atau tim pada waktu tertentu.</p>
+          </div>
+          <div class="output" id="output" role="region" aria-label="Hasil jawaban" aria-busy="false" hidden>
             <article id="result" class="result" aria-labelledby="answer" hidden>
               <p id="asked" class="asked"></p>
               <div class="answer-card">
                 <div class="answer-heading">
-                  <h3 id="answer"></h3>
+                  <h2 id="answer"></h2>
                   <p id="result-status" class="result-status"></p>
                 </div>
                 <ul id="answers" class="answers" hidden></ul>
                 <p id="qualification" class="qualification"></p>
                 <p id="conflicts" class="qualification" hidden></p>
                 <section id="sources" aria-labelledby="sources-heading" hidden>
-                  <h4 id="sources-heading">Kutipan sumber</h4>
+                  <h3 id="sources-heading">Kutipan sumber</h3>
                   <ul id="evidence" class="evidence"></ul>
                 </section>
               </div>
             </article>
           </div>
-          <div id="feedback" class="feedback" role="status" aria-live="polite"></div>
           <form id="ask" class="composer">
             <label for="question">Pertanyaan</label>
             <div class="composer-row">
-              <textarea id="question" name="question" rows="2" maxlength="2000" required placeholder="Tulis pertanyaanmu..."></textarea>
+              <textarea id="question" name="question" rows="2" maxlength="2000" required placeholder="Tulis pertanyaan…"></textarea>
               <button type="submit" id="submit">Tanya <svg class="icon" aria-hidden="true"><use href="/assets/phosphor.svg#arrow-up"></use></svg></button>
             </div>
+            <div id="feedback" class="feedback visually-hidden" role="status" aria-live="polite"></div>
           </form>
+          <div id="starter-actions" class="starter-actions">
+            <div id="loading" class="loading" aria-hidden="true" hidden>
+              <span class="loading-dots"><i></i><i></i><i></i></span>
+              <p>Menganalisis pertanyaan dan mencari bukti TimeQA...</p>
+            </div>
+            <div class="examples" role="group" aria-labelledby="examples-label">
+              <p id="examples-label" class="examples-label">Contoh pertanyaan</p>
+              <button type="button" class="example" data-question="What position did Louis Sauerhering hold from 1877 to 1889?"><span>Jabatan Louis Sauerhering</span><span class="example-time">1877–1889</span></button>
+              <button type="button" class="example" data-question="Which employer did Elaine Fantham work for from 1965 to 1966?"><span>Pekerjaan Elaine Fantham</span><span class="example-time">1965–1966</span></button>
+              <button type="button" class="example" data-question="Which title was conferred to Efim Geller in 1951?"><span>Gelar Efim Geller</span><span class="example-time">1951</span></button>
+              <button type="button" class="example" data-question="What was the residence of Lucy Wills from May 1888 to 1892?"><span>Domisili Lucy Wills</span><span class="example-time">Mei 1888–1892</span></button>
+              <button type="button" class="example" data-question="Which team did Mattia Evangelisti play for after Feb 2013?"><span>Tim Mattia Evangelisti</span><span class="example-time">Setelah Feb 2013</span></button>
+              <button type="button" class="example" id="random-question"><svg class="icon" aria-hidden="true"><use href="/assets/phosphor.svg#dice-five"></use></svg> Pertanyaan acak</button>
+            </div>
+          </div>
         </section>
-        <aside class="details" aria-labelledby="details-title">
+        <aside id="process-details" class="details" aria-labelledby="details-title" hidden>
           <header class="details-header">
             <span class="details-icon"><svg class="icon" aria-hidden="true"><use href="/assets/phosphor.svg#clock-counter-clockwise"></use></svg></span>
             <div>
-              <h3 id="details-title">Detail proses</h3>
+              <h2 id="details-title">Detail proses</h2>
               <p>Penelusuran sumber dan pemeriksaan waktu</p>
             </div>
           </header>
           <div class="detail-content" id="detail-content" role="region" aria-labelledby="details-title" tabindex="0">
-            <p id="detail-state">Kirim pertanyaan untuk melihat tahap pemrosesan.</p>
             <div id="stages"></div>
           </div>
         </aside>
