@@ -38,7 +38,7 @@ async function checkHealth() {
     // Submission can still surface the endpoint-specific error.
   }
   badge.dataset.state = ready ? 'ready' : 'unavailable'
-  badge.textContent = ready ? 'Layanan siap' : 'Layanan belum siap'
+  byId('health-label').textContent = ready ? 'Layanan siap' : 'Layanan belum siap'
 }
 
 function showResult(question, data) {

@@ -70,7 +70,7 @@ h1, h2, h3, h4, p, blockquote { margin: 0; }
 
 .topbar, .composer-row { display: flex; align-items: center; gap: var(--space-12); }
 .topbar { justify-content: space-between; padding: .25rem var(--space-12) var(--space-16); }
-.topbar-actions { display: flex; align-items: center; gap: var(--space-8); }
+.topbar-actions { display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
 .music-toggle {
   min-height: 44px;
   padding-inline: var(--space-8);
@@ -197,26 +197,28 @@ h1, h2, h3, h4, p, blockquote { margin: 0; }
 .health {
   display: inline-flex;
   align-items: center;
-  gap: .45rem;
-  padding: .15rem .6rem;
+  min-width: 0;
+  gap: .375rem;
+  padding: .25rem .5625rem .25rem .375rem;
   border: 1px solid var(--rule);
   border-radius: 999px;
-  background: var(--canvas);
+  background: var(--paper);
   color: var(--muted);
   font-size: .8rem;
-  font-weight: 550;
-  line-height: 1.1;
+  font-weight: 600;
+  line-height: 1.2;
 }
-.health::before {
-  content: "";
-  width: .45rem;
-  height: .45rem;
+.health-icon {
+  width: 1rem;
+  height: 1rem;
   flex: none;
-  border-radius: 50%;
-  background: currentColor;
 }
-.health[data-state="ready"] { color: var(--success); }
-.health[data-state="unavailable"] { color: var(--caution); }
+.health-icon > g { display: none; }
+.health[data-state="checking"] .health-checking,
+.health[data-state="ready"] .health-ready,
+.health[data-state="unavailable"] .health-unavailable { display: inline; }
+.health[data-state="ready"] { color: var(--success); border-color: #cde4d8; }
+.health[data-state="unavailable"] { color: var(--caution); border-color: #efdbc4; }
 .workspace {
   display: grid;
   gap: var(--space-16);
@@ -662,6 +664,13 @@ details[open] > summary .stage-caret { transform: rotate(180deg); }
   #random-question { display: flex; align-items: center; gap: .35rem; }
   #random-question .icon { margin-right: 0; }
   textarea::placeholder { font-size: .875rem; }
+}
+@media (max-width: 360px) {
+  .topbar { gap: .375rem; }
+  .topbar-actions { gap: .3125rem; }
+  .topbar .wordmark { font-size: 1.0625rem; }
+  .music-toggle { padding-inline: .375rem; }
+  .health { gap: .3125rem; padding-inline: .3125rem .4375rem; font-size: .75rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .topbar, .workspace-title, .conversation, .details, .welcome > *,
